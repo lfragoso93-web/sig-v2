@@ -8,7 +8,7 @@ pydantic==2.14.4
 pydantic[email]==2.14.4
 pydantic-settings==2.16.3
 alembic==1.20.1
-httpx==0.28.1
+httpx==0.29.0
 yfinance==0.2.66
 PyJWT[crypto]==2.15.1
 cryptography==50.0.2
