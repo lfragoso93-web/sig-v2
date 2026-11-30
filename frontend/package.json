@@ -14,7 +14,7 @@
     "test:watch": "vitest --watch"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.106.1",
+    "@tanstack/react-query": "^5.108.4",
     "axios": "^1.21.0",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
