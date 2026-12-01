@@ -60,12 +60,44 @@ fi
 
 PASSWD_LINE="$(getent passwd "${ALLOW_USER}" || true)"
 [ -n "${PASSWD_LINE}" ] || fail "usuário não encontrado no sistema: ${ALLOW_USER}"
+USER_UID="$(printf '%s' "${PASSWD_LINE}" | awk -F: '{print $3}')"
 USER_HOME="$(printf '%s' "${PASSWD_LINE}" | awk -F: '{print $6}')"
 [ -d "${USER_HOME}" ] || fail "diretório home não encontrado para ${ALLOW_USER}: ${USER_HOME}"
 
-AUTH_KEYS="${USER_HOME}/.ssh/authorized_keys"
+SSH_DIR="${USER_HOME}/.ssh"
+AUTH_KEYS="${SSH_DIR}/authorized_keys"
+[ -d "${SSH_DIR}" ] && [ ! -L "${SSH_DIR}" ] || fail "trava anti-lockout: ${SSH_DIR} ausente ou symlink"
 [ -f "${AUTH_KEYS}" ] && [ ! -L "${AUTH_KEYS}" ] || fail "trava anti-lockout: ${AUTH_KEYS} ausente ou symlink"
 command -v ssh-keygen >/dev/null 2>&1 || fail "trava anti-lockout: binário 'ssh-keygen' não encontrado"
+
+# OpenSSH StrictModes rejeita authorized_keys se HOME, .ssh ou authorized_keys
+# tiverem dono inesperado ou escrita para grupo/outros (mode & 022 != 0).
+check_strict_modes_path() {
+  local target="$1"
+  local owner_uid mode_octal mode_dec
+  owner_uid="$(stat -c '%u' "${target}")"
+  if [ "${owner_uid}" != "${USER_UID}" ] && [ "${owner_uid}" != "0" ]; then
+    fail "trava anti-lockout (StrictModes): dono inesperado em ${target} (uid=${owner_uid}, esperado=${USER_UID} ou 0)"
+  fi
+  mode_octal="$(stat -c '%a' "${target}")"
+  mode_dec=$((8#${mode_octal}))
+  if [ $((mode_dec & 0022)) -ne 0 ]; then
+    fail "trava anti-lockout (StrictModes): ${target} possui escrita para grupo/outros (modo=${mode_octal})"
+  fi
+}
+
+check_strict_modes_path "${USER_HOME}"
+check_strict_modes_path "${SSH_DIR}"
+check_strict_modes_path "${AUTH_KEYS}"
+
+# Confirma que o próprio usuário permitido consegue ler authorized_keys
+AUTH_MODE_DEC=$((8#$(stat -c '%a' "${AUTH_KEYS}")))
+AUTH_OWNER_UID="$(stat -c '%u' "${AUTH_KEYS}")"
+if [ "${AUTH_OWNER_UID}" = "${USER_UID}" ]; then
+  [ $((AUTH_MODE_DEC & 0400)) -ne 0 ] || fail "trava anti-lockout (StrictModes): ${AUTH_KEYS} sem permissão de leitura para o dono"
+else
+  [ $((AUTH_MODE_DEC & 0004)) -ne 0 ] || fail "trava anti-lockout (StrictModes): ${AUTH_KEYS} (dono root) sem permissão de leitura para ${ALLOW_USER}"
+fi
 
 # Valida o material real das chaves públicas em authorized_keys (linha a linha)
 # usando ssh-keygen -l -f para rejeitar entradas truncadas ou malformadas.
@@ -163,12 +195,19 @@ for required_setting in \
   "authenticationmethods publickey" \
   "x11forwarding no" \
   "allowtcpforwarding no" \
-  "allowagentforwarding no"; do
+  "allowagentforwarding no" \
+  "allowusers ${ALLOW_USER}"; do
   if ! printf '%s\n' "${EFFECTIVE_SSHD}" | grep -Fxq "${required_setting}"; then
     rollback_dropin
     fail "precedência efetiva não confirmada em sshd -T para '${required_setting}'; alteração revertida automaticamente"
   fi
 done
+# AllowUsers no OpenSSH acumula múltiplas ocorrências; exige linha única exatamente igual a ALLOW_USER
+ALLOW_USERS_LINES="$(printf '%s\n' "${EFFECTIVE_SSHD}" | grep -E '^allowusers ' || true)"
+if [ "${ALLOW_USERS_LINES}" != "allowusers ${ALLOW_USER}" ]; then
+  rollback_dropin
+  fail "lista efetiva de AllowUsers ampliada por outra diretiva (${ALLOW_USERS_LINES}); alteração revertida automaticamente"
+fi
 
 [ -n "${BACKUP_FILE}" ] && rm -f -- "${BACKUP_FILE}"
 log "OK: ${DROPIN_FILE} validado com sshd -t e precedência efetiva confirmada via sshd -T"

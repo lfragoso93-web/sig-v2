@@ -11,7 +11,9 @@ def test_oci_ssh_hardening_script_enforces_antilockout_and_preserves_port() -> N
     assert 'MODE="dry-run"' in script
     assert "authorized_keys" in script
     assert "ssh-keygen -l -f" in script
+    assert "check_strict_modes_path" in script
     assert "00-sgi-hardening.conf" in script
+    assert "ALLOW_USERS_LINES" in script
     assert "trava anti-lockout" in script
     assert "PermitRootLogin no" in script
     assert "PasswordAuthentication no" in script
