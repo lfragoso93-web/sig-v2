@@ -2,9 +2,12 @@
 set -eu
 umask 077
 
-CLOUDFLARED_LOG="/tmp/sgi-cloudflared.log"
-CLOUDFLARED_SANITIZED_LOG="/tmp/sgi-cloudflared.sanitized.log"
-trap 'rm -f -- "${CLOUDFLARED_LOG}" "${CLOUDFLARED_SANITIZED_LOG}"' EXIT
+TMP_DIR="$(mktemp -d /tmp/sgi-smoke.XXXXXX)"
+HEALTH_JSON="${TMP_DIR}/sgi-health.json"
+CLOUDFLARED_LOG="${TMP_DIR}/sgi-cloudflared.log"
+CLOUDFLARED_SANITIZED_LOG="${TMP_DIR}/sgi-cloudflared.sanitized.log"
+PUBLISHED_PORTS="${TMP_DIR}/sgi-published-ports.txt"
+trap 'rm -rf -- "${TMP_DIR}"' EXIT
 
 COMPOSE_FILES="-f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.oci.yml"
 
@@ -22,7 +25,7 @@ ok() {
 
 docker compose $COMPOSE_FILES ps || fail "compose ps failed"
 
-docker compose $COMPOSE_FILES exec -T backend curl -fsS http://localhost:8000/health >/tmp/sgi-health.json \
+docker compose $COMPOSE_FILES exec -T backend curl -fsS http://localhost:8000/health >"${HEALTH_JSON}" \
   || fail "backend /health failed"
 ok "backend /health succeeded"
 
@@ -45,7 +48,7 @@ sed -E 's/(token[=:])[[:space:]]*\*+/\1<masked>/Ig; s/(CLOUDFLARE_TUNNEL_TOKEN=)
 TOKEN_PATTERN="CLOUDFLARE_TUNNEL_TOKEN=[^[:space:]]+|[A-Za-z0-9_-]{80,}"
 if grep -E "$TOKEN_PATTERN" "${CLOUDFLARED_SANITIZED_LOG}" >/dev/null; then
   # Report only metadata for manual diagnosis; never print a candidate value.
-  grep -nEo "$TOKEN_PATTERN" /tmp/sgi-cloudflared.sanitized.log | awk -F: '
+  grep -nEo "$TOKEN_PATTERN" "${CLOUDFLARED_SANITIZED_LOG}" | awk -F: '
     {
       line_number = $1
       candidate = $0
@@ -63,7 +66,7 @@ if grep -E "$TOKEN_PATTERN" "${CLOUDFLARED_SANITIZED_LOG}" >/dev/null; then
 fi
 ok "cloudflared logs captured without obvious token pattern"
 
-if docker compose $COMPOSE_FILES config | grep -E "published:" >/tmp/sgi-published-ports.txt; then
+if docker compose $COMPOSE_FILES config | grep -E "published:" >"${PUBLISHED_PORTS}"; then
   fail "compose config publishes host ports"
 fi
 ok "compose config publishes no host ports"

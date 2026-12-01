@@ -293,7 +293,8 @@ def test_cloudflared_token_is_mounted_as_a_secret_file_and_not_an_env_value() ->
     assert "config --environment | awk" in deploy
 
     assert "umask 077" in smoke
-    assert 'trap \'rm -f -- "${CLOUDFLARED_LOG}" "${CLOUDFLARED_SANITIZED_LOG}"\' EXIT' in smoke
+    assert 'TMP_DIR="$(mktemp -d /tmp/sgi-smoke.XXXXXX)"' in smoke
+    assert 'trap \'rm -rf -- "${TMP_DIR}"\' EXIT' in smoke
 
 
 def test_env_identity_persistence_uses_one_ssh_safe_python_command(tmp_path, monkeypatch) -> None:
