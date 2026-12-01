@@ -311,7 +311,6 @@ from pathlib import Path
 
 path = Path("/etc/login.defs")
 if path.exists():
-    text = path.read_text(encoding="utf-8")
     desired = {
         "UMASK": "027",
         "PASS_MIN_DAYS": "1",
@@ -319,14 +318,27 @@ if path.exists():
         "SHA_CRYPT_MIN_ROUNDS": "5000",
         "SHA_CRYPT_MAX_ROUNDS": "10000",
     }
-    for key, value in desired.items():
-        pattern = re.compile(rf"^[#\s]*{key}\b.*$", re.MULTILINE)
-        replacement = f"{key}\t\t{value}"
-        if pattern.search(text):
-            text = pattern.sub(replacement, text, count=1)
+    seen = set()
+    updated_lines = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        matched_key = None
+        for key in desired:
+            if re.match(rf"^\s*{key}\b", line):
+                matched_key = key
+                break
+        if matched_key is not None:
+            if matched_key not in seen:
+                updated_lines.append(f"{matched_key}\t\t{desired[matched_key]}")
+                seen.add(matched_key)
         else:
-            text += f"\n{replacement}\n"
-    path.write_text(text, encoding="utf-8")
+            updated_lines.append(line)
+    for key, value in desired.items():
+        if key not in seen:
+            updated_lines.append(f"{key}\t\t{value}")
+    tmp = path.with_name(path.name + ".sgi.tmp")
+    tmp.write_text("\n".join(updated_lines) + "\n", encoding="utf-8")
+    tmp.chmod(0o644)
+    tmp.replace(path)
 PY
   log "OK: limits, modprobe blacklist, banners legais e /etc/login.defs endurecidos"
 fi
