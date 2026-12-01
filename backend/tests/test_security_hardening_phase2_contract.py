@@ -54,7 +54,11 @@ def test_oci_host_security_audit_script_is_readonly_and_covers_host_controls() -
     assert "fail_check \"Lynis falhou" in script
     assert 'elif [ "${LYNIS_WARNS}" -gt 0 ]; then' in script
     assert 'warn "Lynis concluído com alertas' in script
-    assert 'if [ "${ENV_PERM}" = "600" ]' in script
+    assert 'if [ "${ENV_PERM}" = "600" ] && [ "${ENV_OWNER}" = "0" ]; then' in script
+    assert "SGI_AUDIT_EMAIL_TO" in script
+    assert "SGI_AUDIT_NOTIFY_ON_OK" in script
+    assert "ssl.create_default_context()" in script
+    assert "2>&1 <<'PY'" in script
     assert "tail -n +9 | xargs -r rm -f --" in script
 
 
