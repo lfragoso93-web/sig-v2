@@ -35,7 +35,7 @@ def test_irpf_records_migration_is_isolated_and_guarded() -> None:
     assert 'revision: str = "20260806_drop_irpf_records"' in source
     assert 'down_revision: str = "20260806_drop_irpf_losses"' in source
     assert '_TABLE = "irpf_records"' in source
-    assert "SELECT COUNT(*)" in source
+    assert "sa.select(sa.func.count()).select_from(sa.table(_TABLE))" in source
     assert "physical contraction blocked" in source
     assert _drop_table_arguments(source) == ["_TABLE"]
 

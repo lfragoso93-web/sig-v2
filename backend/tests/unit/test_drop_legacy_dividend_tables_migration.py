@@ -56,9 +56,9 @@ def test_upgrade_checks_both_tables_before_dropping_in_dependency_order() -> Non
     ):
         migration.upgrade()
 
-    assert [str(item.args[0]) for item in bind.execute.call_args_list] == [
-        'SELECT COUNT(*) FROM "dividends"',
-        'SELECT COUNT(*) FROM "dividends_sync_jobs"',
+    assert [" ".join(str(item.args[0]).split()) for item in bind.execute.call_args_list] == [
+        "SELECT count(*) AS count_1 FROM dividends",
+        "SELECT count(*) AS count_1 FROM dividends_sync_jobs",
     ]
     assert drop_table.call_args_list == [
         call("dividends"),

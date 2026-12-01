@@ -21,13 +21,12 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _TABLE = "fixed_income_investments"
-_ENUM_TYPES = ("fixedincometype", "indexertype")
 
 
 def _assert_empty(bind: sa.engine.Connection) -> None:
     row_count = int(
         bind.execute(
-            sa.text(f'SELECT COUNT(*) FROM "{_TABLE}"')
+            sa.select(sa.func.count()).select_from(sa.table(_TABLE))
         ).scalar_one()
     )
     if row_count:
@@ -44,8 +43,8 @@ def upgrade() -> None:
 
     op.drop_table(_TABLE)
 
-    for enum_name in _ENUM_TYPES:
-        op.execute(sa.text(f'DROP TYPE IF EXISTS "{enum_name}"'))
+    op.execute(sa.text('DROP TYPE IF EXISTS "fixedincometype"'))
+    op.execute(sa.text('DROP TYPE IF EXISTS "indexertype"'))
 
 
 def downgrade() -> None:

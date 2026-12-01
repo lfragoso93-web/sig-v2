@@ -139,15 +139,15 @@ class _FakeConnection:
         return _FakeTransaction(self)
 
     def execute(self, statement: object, parameters: object = None) -> _FakeResult:
-        sql = str(statement)
+        sql = " ".join(str(statement).split())
         self.statements.append(sql)
         if sql.startswith("SELECT pg_try_advisory_xact_lock"):
             return _FakeResult(scalar=self.lock_acquired)
-        if sql.startswith("SELECT count(*) FROM"):
-            table = sql.split('"')[1]
+        if sql.startswith("SELECT count(*)") and " FROM " in sql:
+            table = sql.split(" FROM ", 1)[1].strip().strip('"')
             return _FakeResult(scalar=self.counts[table].pop(0))
         if sql.startswith("DELETE FROM"):
-            table = sql.split('"')[1]
+            table = sql.split(" FROM ", 1)[1].strip().strip('"')
             return _FakeResult(rowcount=self.delete_rowcounts.get(table, 0))
         raise AssertionError(f"unexpected SQL: {sql}")
 

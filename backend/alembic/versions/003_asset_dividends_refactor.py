@@ -64,14 +64,23 @@ def upgrade() -> None:
     conn.execute(text("TRUNCATE TABLE dividends RESTART IDENTITY CASCADE"))
 
     # 2b. Remove colunas antigas
-    for col in [
-        "ticker", "asset_type", "type", "amount",
-        "value_per_unit", "ex_date", "payment_date",
-        "dividend_type", "asset_id",
-        "brapi_event_id", "quantity_held", "is_automatic", "notes",
-    ]:
+    for stmt in (
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS ticker"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS asset_type"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS type"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS amount"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS value_per_unit"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS ex_date"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS payment_date"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS dividend_type"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS asset_id"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS brapi_event_id"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS quantity_held"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS is_automatic"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS notes"),
+    ):
         try:
-            conn.execute(text(f"ALTER TABLE dividends DROP COLUMN IF EXISTS {col}"))
+            conn.execute(stmt)
         except Exception:
             pass
 
@@ -138,9 +147,14 @@ def downgrade() -> None:
 
     conn.execute(text("TRUNCATE TABLE dividends RESTART IDENTITY CASCADE"))
 
-    for col in ["asset_dividend_id", "total_value", "net_value", "status"]:
+    for stmt in (
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS asset_dividend_id"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS total_value"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS net_value"),
+        text("ALTER TABLE dividends DROP COLUMN IF EXISTS status"),
+    ):
         try:
-            conn.execute(text(f"ALTER TABLE dividends DROP COLUMN IF EXISTS {col}"))
+            conn.execute(stmt)
         except Exception:
             pass
 

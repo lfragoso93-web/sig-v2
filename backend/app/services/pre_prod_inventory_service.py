@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import func, select, table as sa_table, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import AsyncSessionLocal
@@ -243,8 +243,9 @@ async def _table_names(session: AsyncSession, dialect: str) -> list[str]:
 
 
 async def _row_count(session: AsyncSession, table_name: str) -> int:
-    quoted = _quote_identifier(table_name)
-    result = await session.execute(text(f"SELECT COUNT(*) FROM {quoted}"))
+    _quote_identifier(table_name)
+    statement = select(func.count()).select_from(sa_table(table_name))
+    result = await session.execute(statement)
     return int(result.scalar_one())
 
 

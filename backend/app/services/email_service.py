@@ -159,7 +159,7 @@ def _send_smtp_sync(
     """Envio sincrono via smtplib."""
     if not settings.SMTP_USER or not settings.SMTP_PASSWORD:
         logger.info(
-            "SMTP_USER/PASSWORD nao configurados. Simulando envio para %s: %s",
+            "Configuracao SMTP incompleta. Simulando envio para %s: %s",
             to_email,
             subject,
         )

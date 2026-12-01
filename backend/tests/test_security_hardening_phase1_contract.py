@@ -82,10 +82,26 @@ def test_nginx_conf_sets_hsts_and_hardened_csp_on_root_and_index() -> None:
     assert "'unsafe-eval'" not in nginx
     assert "object-src 'none'" in nginx
     assert "frame-ancestors 'none'" in nginx
-    assert "https://api.fontshare.com" in nginx
-    assert "https://fonts.googleapis.com" in nginx
-    assert "https://cdn.fontshare.com" in nginx
-    assert "https://fonts.gstatic.com" in nginx
+
+    csp_lines = [
+        line.strip()
+        for line in nginx.splitlines()
+        if "add_header Content-Security-Policy " in line
+    ]
+    assert len(csp_lines) >= 2
+    for csp_line in csp_lines:
+        directives: dict[str, set[str]] = {}
+        policy = csp_line.split('"', 2)[1]
+        for part in policy.split(";"):
+            tokens = part.strip().split()
+            if tokens:
+                directives[tokens[0]] = set(tokens[1:])
+        assert {"https://api.fontshare.com", "https://fonts.googleapis.com"}.issubset(
+            directives["style-src"]
+        )
+        assert {"https://cdn.fontshare.com", "https://fonts.gstatic.com"}.issubset(
+            directives["font-src"]
+        )
 
 
 def test_security_headers_middleware_omits_unsafe_eval_and_hardens_directives() -> None:
@@ -142,11 +158,21 @@ def test_free_security_scan_workflows_and_dependabot_contracts() -> None:
         assert job_name in deep_jobs
 
     ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "actions/dependency-review-action@v4" in ci_text
+    assert "actions/dependency-review-action@" in ci_text
     assert ".github/dependency-review-config.yml" in ci_text
     assert "python -m app.doctor --all-static --format json" in ci_text
     assert "ruff check app" in ci_text
     assert "Smoke test hardened frontend container runtime" in ci_text
+
+    import re
+
+    for wf_path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        wf_text = wf_path.read_text(encoding="utf-8")
+        for match in re.finditer(r"uses:\s*([^\s#]+)", wf_text):
+            ref = match.group(1).rsplit("@", 1)[-1]
+            assert re.fullmatch(r"[0-9a-f]{40}", ref), (
+                f"{wf_path.name} uses unpinned action reference: {match.group(1)}"
+            )
 
     dependabot = _load_yaml(".github/dependabot.yml")
     ecosystems = {(u["package-ecosystem"], u["directory"]) for u in dependabot["updates"]}
@@ -155,6 +181,7 @@ def test_free_security_scan_workflows_and_dependabot_contracts() -> None:
     assert ("docker-compose", "/") in ecosystems
     for update in dependabot["updates"]:
         assert update["target-branch"] == "stable-15jun"
+        assert update["cooldown"]["default-days"] >= 7
 
     trivyignore = (ROOT / ".trivyignore").read_text(encoding="utf-8")
     for obsolete_cve in ("CVE-2026-42055", "CVE-2026-9256", "CVE-2026-49975"):

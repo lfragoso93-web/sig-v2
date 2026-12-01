@@ -20,8 +20,9 @@ _COLUMNS = ("created_at", "updated_at")
 
 def _assert_no_nulls(table: str, column: str) -> None:
     bind = op.get_bind()
+    col = sa.column(column)
     nulls = bind.execute(
-        sa.text(f"SELECT COUNT(*) FROM {table} WHERE {column} IS NULL")
+        sa.select(sa.func.count()).select_from(sa.table(table, col)).where(col.is_(None))
     ).scalar_one()
     if nulls:
         raise RuntimeError(

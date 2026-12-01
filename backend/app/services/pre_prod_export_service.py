@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Mapping, Sequence
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import column as sa_column, select, table as sa_table, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import AsyncSessionLocal
@@ -164,8 +164,10 @@ async def _stream_rows(
     table_name: str,
     columns: Sequence[ExportColumn],
 ) -> AsyncIterator[Sequence[Any]]:
-    projection = ", ".join(_quote_identifier(column.name) for column in columns)
-    statement = text(f"SELECT {projection} FROM {_quote_identifier(table_name)}")
+    _quote_identifier(table_name)
+    cols = [sa_column(col.name) for col in columns if _quote_identifier(col.name)]
+    src_table = sa_table(table_name, *cols)
+    statement = select(*src_table.c)
     result = await session.stream(statement)
     async for row in result:
         yield tuple(row)

@@ -2,7 +2,7 @@
 
 # Roadmap - SGI v2
 
-> **Última Atualização:** 29/10/2026.
+> **Última Atualização:** 01/12/2026 (baseline vivo em [`docs/ROADMAP.md`](docs/ROADMAP.md); inclui Hardening Fase 1, Borda Cloudflare Free, Fase 2 Host OCI e remediação de 100 alertas CodeQL/Semgrep OSS).
 > **Roadmap vivo:** [`docs/ROADMAP.md`](docs/ROADMAP.md). O diagnóstico de 29/10 é histórico, não backlog técnico vigente.
 > **Alembic Head Vigente:** `20261114_perf_query_indexes` (72 revisões lineares encadeadas).
 > **Branch Mandatória:** `stable-15jun`.

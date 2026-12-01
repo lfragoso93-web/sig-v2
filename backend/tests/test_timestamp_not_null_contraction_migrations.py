@@ -44,8 +44,8 @@ def test_timestamp_hardening_chain_is_small_and_ordered() -> None:
 def test_timestamp_hardening_is_defensive_and_reversible() -> None:
     for filename, _, _, _ in MIGRATIONS:
         source = _source(filename)
-        assert "SELECT COUNT(*)" in source
-        assert "IS NULL" in source
+        assert "sa.select(sa.func.count())" in source
+        assert ".is_(None)" in source
         assert "raise RuntimeError" in source
         assert "nullable=False" in source
         assert "nullable=True" in source

@@ -198,6 +198,10 @@ cd backend
 
 ## 8. Governanca de Branches e Modelo de Release
 
+### Remediação CodeQL/Semgrep OSS e Hardening Fase 2 - 01/12/2026
+
+Remediados todos os achados estáticos de backend do CodeQL e Semgrep OSS: eliminadas todas as interpolações dinâmicas em `sqlalchemy.text(f"...")` em 8 serviços (`asset_last_price_refresh_service.py`, `portfolio_delete_service.py`, `pre_prod_dependency_introspection.py` via `sa.inspect(..., schema="main")`, `pre_prod_export_service.py`, `pre_prod_inventory_service.py`, `pre_prod_isolated_cleanup_executor.py`, `pre_prod_isolated_cleanup_reconciliation.py`, `user_test_readiness_service.py`) e em 10 revisões Alembic usando SQLAlchemy Core (`select`/`delete`/`table`) ou SQL literal estático; removidos termos e identificadores sensíveis de logs em `token_blacklist.py`, `auth_service.py` e `email_service.py`; e atualizados os contratos em `tests/test_security_hardening_phase1_contract.py` (parsing estrutural das diretivas CSP, verificação de SHA-pinning em workflows e `cooldown` no Dependabot) e `tests/test_security_hardening_phase2_contract.py`.
+
 ### Hardening Fase 1 e Segurança Estática - 01/12/2026
 
 Adicionada dependência `defusedxml==0.7.1` para parse seguro de RSS XML em `asset_reports_and_news_service.py` (mitigando `S314`/XXE), `ruff==0.16.0` em `requirements-test.txt` para o gate crítico de segurança no CI/cron semanal, CORS restrito a métodos e headers explícitos em `app/main.py` e remoção de `unsafe-eval` do `SecurityHeadersMiddleware`. O CI (`ci.yml`) e o scan semanal (`security-deep-scan.yml`) passam a executar `ruff check app` (regras críticas `S*`) e `python -m app.doctor --all-static --format json`.
