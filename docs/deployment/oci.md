@@ -20,6 +20,6 @@ Mantenha os servicos de dados sem exposicao publica; nao abra portas de aplicaca
 - `oci-self-hosted-runner-runbook.md`: gatilhos e gates de CI/CD.
 - `oci-operations-runbook.md`: observacao e resposta a falhas.
 - `oci-backup-restore-runbook.md`: backup automatico e restauracao controlada.
-- `oci-host-hardening-runbook.md`: hardening do host OCI (Fase 2: `unattended-upgrades`, `daemon.json`, auditoria semanal Lynis e backup off-site criptografado, sem alterar SSH).
+- `oci-host-hardening-runbook.md`: hardening do host OCI (Fase 2 + Fase 2B: `unattended-upgrades`, `daemon.json`, auditoria semanal Lynis, backup off-site criptografado diário e hardening SSH anti-lockout com `sshguard`).
 - `oci-cloudflare-tunnel-runbook.md`: tunnel Cloudflare e baseline gratuito de borda (WAF, Rate Limit, TLS 1.2+, Cache Bypass e alertas).
 - `oci-first-deploy-runbook.md` e `oci-smoke-test-runbook.md`: registros de provisionamento/laboratorio; nao usar para deploy atual de producao.

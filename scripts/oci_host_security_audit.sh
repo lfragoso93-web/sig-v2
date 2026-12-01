@@ -193,7 +193,29 @@ else
   warn "Diretório da aplicação (/opt/sig-v2 ou /opt/sgi-v2) não encontrado"
 fi
 
-# 6. Uso de disco raiz
+# 6. Hardening de SSH e proteção brute-force (Fase 2B)
+if [ -f /etc/ssh/sshd_config.d/00-sgi-hardening.conf ]; then
+  if command -v sshd >/dev/null 2>&1; then
+    SSHD_DUMP="$(sshd -T 2>/dev/null || true)"
+    if printf '%s\n' "${SSHD_DUMP}" | grep -Fxq 'permitrootlogin no' && printf '%s\n' "${SSHD_DUMP}" | grep -Fxq 'passwordauthentication no' && printf '%s\n' "${SSHD_DUMP}" | grep -Fxq 'allowtcpforwarding no'; then
+      ok "OpenSSH endurecido (00-sgi-hardening.conf efetivo: PermitRootLogin=no, PasswordAuthentication=no, AllowTcpForwarding=no)"
+    else
+      warn "Drop-in SSH presente, mas sshd -T não confirmou todas as diretivas de hardening efetivas"
+    fi
+  else
+    ok "Drop-in /etc/ssh/sshd_config.d/00-sgi-hardening.conf presente"
+  fi
+else
+  warn "Hardening SSH (Fase 2B) ainda não aplicado (/etc/ssh/sshd_config.d/00-sgi-hardening.conf ausente)"
+fi
+
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet sshguard 2>/dev/null; then
+  ok "sshguard ativo (proteção contra força bruta SSH)"
+else
+  warn "sshguard não está ativo (Fase 2B: oci_ssh_hardening.sh --apply)"
+fi
+
+# 7. Uso de disco raiz
 ROOT_PCT="$(df -P / | awk 'NR == 2 { gsub("%", "", $5); print $5 }')"
 if [ "${ROOT_PCT}" -ge 85 ]; then
   fail_check "Disco raiz em ${ROOT_PCT}% (>= 85%)"
