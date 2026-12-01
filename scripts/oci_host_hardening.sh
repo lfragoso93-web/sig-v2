@@ -226,7 +226,7 @@ After=network-online.target docker.service
 Type=oneshot
 Nice=15
 IOSchedulingClass=idle
-MemoryMax=256M
+MemoryMax=1G
 Environment=SGI_APP_DIR=${APP_DIR}
 ExecStart=/usr/bin/env bash ${AUDIT_SCRIPT} --report-dir ${LOG_DIR}
 EOF
