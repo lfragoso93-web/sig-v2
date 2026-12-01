@@ -198,6 +198,10 @@ cd backend
 
 ## 8. Governanca de Branches e Modelo de Release
 
+### Hardening Fase 1 e Segurança Estática - 01/12/2026
+
+Adicionada dependência `defusedxml==0.7.1` para parse seguro de RSS XML em `asset_reports_and_news_service.py` (mitigando `S314`/XXE), `ruff==0.16.0` em `requirements-test.txt` para o gate crítico de segurança no CI/cron semanal, CORS restrito a métodos e headers explícitos em `app/main.py` e remoção de `unsafe-eval` do `SecurityHeadersMiddleware`. O CI (`ci.yml`) e o scan semanal (`security-deep-scan.yml`) passam a executar `ruff check app` (regras críticas `S*`) e `python -m app.doctor --all-static --format json`.
+
 ### Baseline de dependências - 30/11/2026
 
 O candidato de homologação consolida `httpx 0.29.0` (runtime e `requirements-test.txt`), `redis 8.2.0`, `pypdf >=7.2.0`, `email-validator 2.4.0` e `reportlab 5.1.2` (PRs Dependabot #601-#605), mantendo `FastAPI >=0.165.0`, `SQLAlchemy 2.1.9`, `Pydantic 2.14.4` e `pytest-asyncio 1.5.0`. `backend/Dockerfile` renova `ARG SECURITY_REFRESH=2026-11-30` para aplicar as correções Debian de `libzstd1` (`CVE-2026-124851`) e `shadow` (`CVE-2026-135901`) no próximo build da imagem.

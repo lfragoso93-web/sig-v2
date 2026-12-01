@@ -1,7 +1,7 @@
 name: Security deep scan
 
-# Scan profundo e economico para GitHub Free.
-# Roda apenas no merge em main, semanalmente ou sob demanda (sem rodar em cada push de PR).
+# Scan profundo e 100% gratuito para GitHub Free.
+# Roda no merge em main, semanalmente (segunda-feira) ou sob demanda.
 on:
   push:
     branches: ["main"]
@@ -15,6 +15,7 @@ on:
 permissions:
   contents: read
   security-events: write
+  issues: write
 
 concurrency:
   group: security-deep-scan
@@ -43,6 +44,78 @@ jobs:
         with:
           category: "/language:${{ matrix.language }}"
 
+  trivy-repository-and-base-images:
+    name: Trivy – repository, ignore audit and base images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Trivy filesystem gate (HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: "1"
+
+      - name: Trivy ignore-drift report (advisory without .trivyignore)
+        if: always()
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: table
+          output: trivy-unignored.txt
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - name: Scan production base images (advisory)
+        if: always()
+        env:
+          BASE_IMAGES: "postgres:16-alpine redis:7-alpine cloudflare/cloudflared:2026.11.2"
+        run: |
+          {
+            echo "## Trivy – Auditoria sem .trivyignore (fs)"
+            echo '```text'
+            head -n 80 trivy-unignored.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Trivy base image – postgres:16-alpine
+        if: always()
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: postgres:16-alpine
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - name: Trivy base image – redis:7-alpine
+        if: always()
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: redis:7-alpine
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - name: Trivy base image – cloudflared
+        if: always()
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: cloudflare/cloudflared:2026.11.2
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+
   trivy-backend-image:
     name: Trivy – backend runtime image
     runs-on: ubuntu-latest
@@ -62,7 +135,18 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Trivy backend image gate (HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: sig-v2-backend:security-${{ github.sha }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: "1"
+
       - name: Scan complete runtime image
+        if: always()
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: sig-v2-backend:security-${{ github.sha }}
@@ -70,9 +154,223 @@ jobs:
           output: trivy-backend.sarif
           severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: "0"
 
       - name: Publish Trivy results
+        if: always() && hashFiles('trivy-backend.sarif') != ''
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: trivy-backend.sarif
           category: trivy-backend-image
+
+  trivy-frontend-image:
+    name: Trivy – frontend runtime image
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build frontend runtime image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          load: true
+          push: false
+          tags: sig-v2-frontend:security-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy frontend image gate (HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: sig-v2-frontend:security-${{ github.sha }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: "1"
+
+      - name: Scan complete frontend runtime image
+        if: always()
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: sig-v2-frontend:security-${{ github.sha }}
+          format: sarif
+          output: trivy-frontend.sarif
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: "0"
+
+      - name: Publish Trivy frontend results
+        if: always() && hashFiles('trivy-frontend.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-frontend.sarif
+          category: trivy-frontend-image
+
+  dependency-audits:
+    name: Dependency audits – pip-audit and npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Python dependency audit (pip-audit)
+        run: |
+          pip install -r backend/requirements.txt pip-audit
+          pip-audit --ignore-vuln GHSA-xgmm-8j9v-c9wx
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Frontend dependency audit (audit-ci)
+        working-directory: frontend
+        run: |
+          npm ci
+          npx audit-ci
+
+  static-security-and-invariants:
+    name: SAST & Code Inconsistency – Ruff, Semgrep CE and Doctor
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install backend test and static security tooling
+        working-directory: backend
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements-test.txt
+
+      - name: Ruff critical security gate
+        working-directory: backend
+        run: |
+          ruff check app \
+            --select S102,S103,S301,S306,S307,S311,S313,S314,S315,S316,S317,S318,S319,S321,S324,S501,S502,S503,S504,S505,S506,S508,S509,S602,S604,S605,S607,S701
+
+      - name: Ruff security and bugbear advisory summary
+        if: always()
+        working-directory: backend
+        run: |
+          {
+            echo "## Ruff – Resumo consultivo (S, B, ASYNC)"
+            echo '```text'
+            ruff check app --select S,B,ASYNC --ignore B008 --statistics --exit-zero || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Architecture Doctor – static invariants
+        working-directory: backend
+        run: python -m app.doctor --all-static --format json
+
+      - name: Semgrep CE (OWASP, Python, TypeScript, React, Docker)
+        if: always()
+        run: |
+          pip install --no-cache-dir semgrep
+          semgrep scan \
+            --config p/python \
+            --config p/typescript \
+            --config p/react \
+            --config p/owasp-top-ten \
+            --config p/docker-compose \
+            --exclude backend/tests \
+            --exclude frontend/node_modules \
+            --metrics off \
+            --sarif \
+            --output semgrep-ce.sarif \
+            --no-error
+          {
+            echo "## Semgrep CE – Resumo"
+            python - <<'PY'
+          import json
+          from pathlib import Path
+          data = json.loads(Path("semgrep-ce.sarif").read_text(encoding="utf-8"))
+          results = [r for run in data.get("runs", []) for r in run.get("results", [])]
+          print(f"- Total de achados reportados no SARIF: **{len(results)}**")
+          PY
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish Semgrep CE SARIF
+        if: always() && hashFiles('semgrep-ce.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: semgrep-ce.sarif
+          category: semgrep-ce
+
+  security-alert-issue:
+    name: Open/Update Security Issue on Scheduled Failure
+    runs-on: ubuntu-latest
+    needs:
+      - codeql
+      - trivy-repository-and-base-images
+      - trivy-backend-image
+      - trivy-frontend-image
+      - dependency-audits
+      - static-security-and-invariants
+    if: >-
+      always() &&
+      github.event_name == 'schedule' &&
+      contains(needs.*.result, 'failure')
+    steps:
+      - name: Report scheduled scan findings via GitHub Issue
+        uses: actions/github-script@v7
+        env:
+          NEEDS_JSON: ${{ toJson(needs) }}
+        with:
+          script: |
+            const needs = JSON.parse(process.env.NEEDS_JSON || '{}');
+            const failed = Object.entries(needs)
+              .filter(([, value]) => value && value.result === 'failure')
+              .map(([name]) => `- \`${name}\``);
+
+            const title = '[Security Scan] Achados na varredura semanal automática';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = [
+              'A varredura semanal automática (`Security deep scan`) encontrou falhas ou vulnerabilidades que requerem revisão:',
+              '',
+              ...failed,
+              '',
+              `- Execução: ${runUrl}`,
+              `- Branch: \`${context.ref}\``,
+              `- SHA: \`${context.sha}\``,
+            ].join('\n');
+
+            const existing = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'security',
+              per_page: 50,
+            });
+            const match = existing.data.find((issue) => issue.title === title);
+            if (match) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: match.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ['security'],
+              });
+            }
