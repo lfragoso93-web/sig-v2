@@ -204,7 +204,7 @@ Remediados todos os achados estáticos de backend do CodeQL e Semgrep OSS: elimi
 
 ### Hardening Fase 1 e Segurança Estática - 01/12/2026
 
-Adicionada dependência `defusedxml==0.7.1` para parse seguro de RSS XML em `asset_reports_and_news_service.py` (mitigando `S314`/XXE), `ruff==0.16.0` em `requirements-test.txt` para o gate crítico de segurança no CI/cron semanal, CORS restrito a métodos e headers explícitos em `app/main.py` e remoção de `unsafe-eval` do `SecurityHeadersMiddleware`. O CI (`ci.yml`) e o scan semanal (`security-deep-scan.yml`) passam a executar `ruff check app` (regras críticas `S*`) e `python -m app.doctor --all-static --format json`.
+Adicionada dependência `defusedxml==0.7.1` para parse seguro de RSS XML em `asset_reports_and_news_service.py` (mitigando `S314`/XXE), `ruff==0.17.6` em `requirements-test.txt` (consolidando PR Dependabot #625) para o gate crítico de segurança no CI/cron semanal, CORS restrito a métodos e headers explícitos em `app/main.py` e remoção de `unsafe-eval` do `SecurityHeadersMiddleware`. O CI (`ci.yml`) e o scan semanal (`security-deep-scan.yml`) passam a executar `ruff check app` (regras críticas `S*`) e `python -m app.doctor --all-static --format json`.
 
 ### Baseline de dependências - 30/11/2026
 

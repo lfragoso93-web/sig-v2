@@ -136,9 +136,12 @@ KbdInteractiveAuthentication no
 PermitEmptyPasswords no
 PubkeyAuthentication yes
 AuthenticationMethods publickey
+LogLevel VERBOSE
 MaxAuthTries 3
-MaxSessions 4
+MaxSessions 2
 LoginGraceTime 30
+TCPKeepAlive no
+Compression no
 X11Forwarding no
 AllowTcpForwarding no
 AllowAgentForwarding no
@@ -193,6 +196,10 @@ for required_setting in \
   "permitemptypasswords no" \
   "pubkeyauthentication yes" \
   "authenticationmethods publickey" \
+  "loglevel verbose" \
+  "maxsessions 2" \
+  "tcpkeepalive no" \
+  "compression no" \
   "x11forwarding no" \
   "allowtcpforwarding no" \
   "allowagentforwarding no" \

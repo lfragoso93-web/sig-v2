@@ -20,6 +20,10 @@ def test_oci_ssh_hardening_script_enforces_antilockout_and_preserves_port() -> N
     assert "KbdInteractiveAuthentication no" in script
     assert "AuthenticationMethods publickey" in script
     assert "MaxAuthTries 3" in script
+    assert "LogLevel VERBOSE" in script
+    assert "MaxSessions 2" in script
+    assert "TCPKeepAlive no" in script
+    assert "Compression no" in script
     assert "X11Forwarding no" in script
     assert "AllowTcpForwarding no" in script
     assert "AllowUsers ${ALLOW_USER}" in script

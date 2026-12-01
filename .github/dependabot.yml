@@ -131,6 +131,12 @@ updates:
     labels:
       - "dependencies"
       - "docker"
+    ignore:
+      # Manter paridade com PostgreSQL 16 de produção e runtime Python 3.12 do CI/Dockerfile.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: "docker"
     directory: "/frontend"
@@ -146,6 +152,10 @@ updates:
     labels:
       - "dependencies"
       - "docker"
+    ignore:
+      # Evitar upgrades automáticos para majors não-LTS do Node (ex.: 25-alpine).
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker-compose"
     directory: "/"
@@ -161,3 +171,9 @@ updates:
     labels:
       - "dependencies"
       - "docker"
+    ignore:
+      # PostgreSQL 16 (volume postgres_data) e Redis 7 só sobem major em janela planejada.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "redis"
+        update-types: ["version-update:semver-major"]

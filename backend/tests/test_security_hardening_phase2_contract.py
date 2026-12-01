@@ -23,6 +23,11 @@ def test_oci_host_hardening_script_is_safe_idempotent_and_preserves_ssh() -> Non
     assert "sgi-host-security-audit.timer" in script
     assert "sgi-host-security-audit.service" in script
     assert "lynis" in script
+    assert "/etc/sysctl.d/99-sgi-hardening.conf" in script
+    assert "net.ipv4.ip_forward = 0" not in script
+    assert "/etc/security/limits.d/99-sgi-coredump.conf" in script
+    assert "/etc/modprobe.d/99-sgi-blacklist.conf" in script
+    assert "auditd" in script
 
     # SSH e volumes destrutivos permanecem estritamente fora de escopo nesta fase
     assert "/etc/ssh/sshd_config" not in script
