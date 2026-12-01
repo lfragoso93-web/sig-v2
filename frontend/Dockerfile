@@ -18,7 +18,7 @@ RUN npm run build
 
 # ── Stage 2: Serve com Nginx ──────────────────────────────────────────────────
 # Nginx 1.30.8-alpine corrige CVE-2026-42533 e CVE-2026-132779 reportadas pelo Trivy no runtime frontend.
-FROM nginx:1.30.8-alpine AS runtime
+FROM nginx:1.31.0-alpine AS runtime
 
 # O nginx roda como usuário não-root (uid 101) na porta 80 sem file capabilities
 # (setcap causa EPERM sob --cap-drop ALL + no-new-privileges:true); o bind na
