@@ -54,15 +54,19 @@ A auditoria verifica:
 - Espaço em disco raiz (`< 75%` OK, `>= 75%` WARN, `>= 85%` FAIL);
 - **Lynis** (`lynis audit system --quick --no-colors`) com *Hardening Index* e warnings.
 
-### Alerta opcional por Webhook (Discord / Slack / Telegram)
-Crie `/etc/sgi-security-audit.env` fora do Git com permissão `600`:
+### Notificação por E-mail (SMTP) e/ou Webhook (Discord / Slack / Telegram)
+Crie `/etc/sgi-security-audit.env` fora do Git com permissão `600` (proprietário `root:root`):
 
 ```bash
-sudo install -m 600 /dev/null /etc/sgi-security-audit.env
-# Adicione: SGI_AUDIT_WEBHOOK_URL="https://..."
+sudo install -o root -g root -m 600 /dev/null /etc/sgi-security-audit.env
+# E-mail direto reaproveitando o SMTP (Brevo) já configurado em /opt/sig-v2/.env:
+#   SGI_AUDIT_EMAIL_TO="seu-email@dominio.com"
+#   SGI_AUDIT_NOTIFY_ON_OK="true"   # opcional: envia resumo semanal mesmo quando OK
+# Webhook opcional:
+#   SGI_AUDIT_WEBHOOK_URL="https://..."
 ```
 
-O alerta envia apenas metadados (`status`, `host`, `fails`, `warns`, `lynis`, nomes dos checks falhos) — nunca valores de `.env` ou segredos.
+O alerta envia apenas metadados e o resumo do relatório de auditoria (`status`, `host`, `fails`, `warns`, `lynis`, checks) — nunca valores de `.env`, senhas SMTP ou segredos.
 
 ## 3. Backup Off-Site Criptografado (100% Gratuito)
 

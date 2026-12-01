@@ -12,7 +12,7 @@ Plataforma corporativa e determinística para acompanhamento, consolidação pat
 
 ### Hardening Host OCI Fase 2C (Auditd Baseline, Banners, Cron, PAM e SSH Case-Insensitive) - 01/12/2026
 
-`stable-15jun` corrige a verificação case-insensitive de `sshd -T` em `scripts/oci_ssh_hardening.sh` (`grep -Fixq` para `LogLevel VERBOSE`), e expande `scripts/oci_host_hardening.sh` com regras baseline do `auditd` (`/etc/audit/rules.d/99-sgi-baseline.rules` + `augenrules --load`), pacotes leves `acct` e `libpam-pwquality`, permissões restritivas em `/etc/crontab`/`/etc/cron.*` e banners legais completos em `/etc/issue` e `/etc/issue.net`.
+`stable-15jun` corrige a verificação case-insensitive de `sshd -T` em `scripts/oci_ssh_hardening.sh` (`grep -Fixq` para `LogLevel VERBOSE`), expande `scripts/oci_host_hardening.sh` com regras baseline do `auditd` (`/etc/audit/rules.d/99-sgi-baseline.rules` + `augenrules --load`), pacotes leves `acct` e `libpam-pwquality`, permissões restritivas em `/etc/crontab`/`/etc/cron.*` e banners legais completos em `/etc/issue` e `/etc/issue.net`, e adiciona envio semanal de resumo/alertas por e-mail SMTP (reaproveitando o Brevo configurado em `.env` com `SGI_AUDIT_EMAIL_TO` e `SGI_AUDIT_NOTIFY_ON_OK` em `/etc/sgi-security-audit.env`) em `scripts/oci_host_security_audit.sh`.
 
 ### Remediação Completa de Alertas CodeQL e Semgrep OSS (100/100) - 01/12/2026
 

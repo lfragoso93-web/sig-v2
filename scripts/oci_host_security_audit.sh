@@ -279,14 +279,21 @@ record "Resultado: ${STATUS} | Fails: ${FAIL_COUNT} | Warns: ${WARN_COUNT} | Lyn
 record "Relatório salvo em: ${REPORT_FILE}"
 record "=========================================================="
 
-# 9. Notificação opcional por webhook (sem segredos) caso FAIL ou WARN
-if [ "${STATUS}" != "OK" ] && [ -f "${ENV_ALERT_FILE}" ] && [ ! -L "${ENV_ALERT_FILE}" ]; then
+# 9. Notificação opcional por webhook e/ou e-mail SMTP (sem segredos)
+if [ -f "${ENV_ALERT_FILE}" ] && [ ! -L "${ENV_ALERT_FILE}" ]; then
   ENV_PERM="$(stat -c '%a' "${ENV_ALERT_FILE}")"
-  if [ "${ENV_PERM}" = "600" ]; then
+  ENV_OWNER="$(stat -c '%u' "${ENV_ALERT_FILE}")"
+  if [ "${ENV_PERM}" = "600" ] && [ "${ENV_OWNER}" = "0" ]; then
     # shellcheck disable=SC1090
     . "${ENV_ALERT_FILE}"
-    if [ -n "${SGI_AUDIT_WEBHOOK_URL:-}" ] && command -v curl >/dev/null 2>&1; then
-      PAYLOAD="$(python3 - "${STATUS}" "${FAIL_COUNT}" "${WARN_COUNT}" "${LYNIS_INDEX}" "$(hostname)" "${FAILED_CHECKS[*]:-none}" <<'PY'
+    SHOULD_NOTIFY="false"
+    if [ "${STATUS}" != "OK" ] || [ "${SGI_AUDIT_NOTIFY_ON_OK:-false}" = "true" ]; then
+      SHOULD_NOTIFY="true"
+    fi
+
+    if [ "${SHOULD_NOTIFY}" = "true" ]; then
+      if [ -n "${SGI_AUDIT_WEBHOOK_URL:-}" ] && command -v curl >/dev/null 2>&1; then
+        PAYLOAD="$(python3 - "${STATUS}" "${FAIL_COUNT}" "${WARN_COUNT}" "${LYNIS_INDEX}" "$(hostname)" "${FAILED_CHECKS[*]:-none}" <<'PY'
 import json
 import sys
 status, fails, warns, lynis_idx, host, failed_list = sys.argv[1:7]
@@ -297,7 +304,89 @@ msg = (
 print(json.dumps({"content": msg, "text": msg}))
 PY
 )"
-      curl -fsS -m 10 -H "Content-Type: application/json" -d "${PAYLOAD}" "${SGI_AUDIT_WEBHOOK_URL}" >/dev/null || true
+        curl -fsS -m 10 -H "Content-Type: application/json" -d "${PAYLOAD}" "${SGI_AUDIT_WEBHOOK_URL}" >/dev/null || true
+      fi
+
+      if [ -n "${SGI_AUDIT_EMAIL_TO:-}" ] && command -v python3 >/dev/null 2>&1; then
+        EMAIL_ERR=""
+        if EMAIL_ERR="$(python3 - "${APP_DIR}" "${REPORT_FILE}" "${STATUS}" "${FAIL_COUNT}" "${WARN_COUNT}" "${LYNIS_INDEX}" "$(hostname)" "${SGI_AUDIT_EMAIL_TO}" "${SGI_AUDIT_EMAIL_FROM:-}" <<'PY'
+from email.message import EmailMessage
+from pathlib import Path
+import smtplib
+import ssl
+import sys
+
+
+def load_dotenv_map(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not path.is_file() or path.is_symlink():
+        return values
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        values[key.strip()] = val
+    return values
+
+
+app_dir, report_file, status, fails, warns, lynis_idx, host, email_to, email_from_override = sys.argv[1:10]
+env_map = load_dotenv_map(Path(app_dir) / ".env") if app_dir else {}
+smtp_host = env_map.get("SMTP_HOST", "").strip()
+smtp_port = int(env_map.get("SMTP_PORT", "587") or "587")
+smtp_user = env_map.get("SMTP_USER", "").strip()
+smtp_password = env_map.get("SMTP_PASSWORD", "")
+smtp_use_tls = env_map.get("SMTP_USE_TLS", "true").strip().lower() not in ("0", "false", "no")
+from_addr = (
+    email_from_override.strip()
+    or env_map.get("EMAILS_FROM_EMAIL", "").strip()
+    or "noreply@sgi.lfconsultoria.dpdns.org"
+)
+recipients = [addr.strip() for addr in email_to.split(",") if addr.strip()]
+
+if not smtp_host or not recipients:
+    raise RuntimeError("SMTP_HOST ou destinatário ausente")
+
+report_body = Path(report_file).read_text(encoding="utf-8") if Path(report_file).is_file() else ""
+msg = EmailMessage()
+msg["Subject"] = f"[SGI OCI Audit] {status} — {host} (Lynis {lynis_idx} | Fails: {fails} | Warns: {warns})"
+msg["From"] = from_addr
+msg["To"] = ", ".join(recipients)
+msg.set_content(
+    f"Resumo da Auditoria de Segurança do Host OCI ({host})\n"
+    f"Status: {status} | Fails: {fails} | Warns: {warns} | Lynis Hardening Index: {lynis_idx}\n\n"
+    f"{report_body}\n"
+)
+
+ctx = ssl.create_default_context()
+try:
+    if smtp_port == 465:
+        with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=15, context=ctx) as server:
+            if smtp_user and smtp_password:
+                server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+            server.ehlo()
+            if smtp_use_tls:
+                server.starttls(context=ctx)
+                server.ehlo()
+            if smtp_user and smtp_password:
+                server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+except Exception as exc:
+    print(type(exc).__name__, file=sys.stderr)
+    sys.exit(1)
+PY
+2>&1)"; then
+          record "[INFO] Resumo da auditoria enviado por e-mail para ${SGI_AUDIT_EMAIL_TO}"
+        else
+          record "[WARN] Falha ao enviar resumo por e-mail (${EMAIL_ERR:-erro_desconhecido})"
+        fi
+      fi
     fi
   fi
 fi
