@@ -356,11 +356,11 @@ def load_dotenv_map(path: Path) -> dict[str, str]:
 
 app_dir, report_file, status, fails, warns, lynis_idx, host, email_to, email_from_override = sys.argv[1:10]
 env_map = load_dotenv_map(Path(app_dir) / ".env") if app_dir else {}
-smtp_host = env_map.get("SMTP_HOST", "").strip()
-smtp_port = int(env_map.get("SMTP_PORT", "587") or "587")
+smtp_host = env_map.get("SMTP_HOST", "").strip() or "smtp-relay.brevo.com"
+smtp_port = int(env_map.get("SMTP_PORT", "").strip() or "587")
 smtp_user = env_map.get("SMTP_USER", "").strip()
 smtp_password = env_map.get("SMTP_PASSWORD", "")
-smtp_use_tls = env_map.get("SMTP_USE_TLS", "true").strip().lower() not in ("0", "false", "no")
+smtp_use_tls = (env_map.get("SMTP_USE_TLS", "").strip() or "true").lower() not in ("0", "false", "no")
 from_addr = (
     email_from_override.strip()
     or env_map.get("EMAILS_FROM_EMAIL", "").strip()
