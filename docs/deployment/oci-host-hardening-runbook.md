@@ -1,8 +1,6 @@
 # SGI v2 — Hardening do Host OCI e Auditoria Semanal (Fase 2)
 
-> Escopo: endurecimento do sistema operacional Ubuntu, daemon Docker, auditoria semanal gratuita (Lynis + baseline contínuo) e cópia off-site criptografada de backups pré-deploy na VM produtiva OCI.
->
-> **Fora de escopo desta etapa (reservado para Fase 2B):** alterações de acesso SSH (`sshd_config`, portas SSH, chaves, `sshguard`/`fail2ban` ou OCI Bastion) e segregação de rede/senha do Redis.
+> Escopo: endurecimento do sistema operacional Ubuntu, daemon Docker, auditoria semanal gratuita (Lynis + baseline contínuo), cópia off-site criptografada de backups pré-deploy (Fase 2) e hardening de acesso SSH anti-lockout + timer diário de backup off-site (Fase 2B) na VM produtiva OCI.
 
 ## 1. Aplicar o Hardening na VM OCI (sem downtime de SSH ou banco)
 
@@ -89,9 +87,39 @@ bash scripts/oci_offsite_backup_sync.sh --execute --target oci
 
 Para **Cloudflare R2**, use `--target r2` com `SGI_OFFSITE_RCLONE_REMOTE="r2:sgi-prod-backups/predeploy-backups"`.
 
-## 4. NO-GO
+### Automação diária do backup off-site (systemd timer — Fase 2B)
+Após validar o `--dry-run` e criar `/etc/sgi-offsite-backup.env` (`chmod 600`), habilite o envio diário (05:30 UTC / 02:30 BRT):
 
-- Não editar `sshd_config`, portas SSH ou regras SSH do UFW por este script.
+```bash
+sudo bash scripts/oci_offsite_backup_install_timer.sh --dry-run
+sudo bash scripts/oci_offsite_backup_install_timer.sh --apply
+systemctl list-timers sgi-offsite-backup.timer
+```
+
+## 4. Fase 2B — Hardening Seguro de SSH (com trava anti-lockout)
+
+O script `scripts/oci_ssh_hardening.sh` aplica `/etc/ssh/sshd_config.d/99-sgi-hardening.conf` (`PermitRootLogin no`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `AuthenticationMethods publickey`, `MaxAuthTries 3`, `X11Forwarding no`, `AllowTcpForwarding no`, `AllowUsers <usuario>`) e instala o `sshguard` (proteção leve contra força bruta SSH).
+
+Seguranças embutidas contra lockout:
+- **Não altera a porta SSH** (mantém compatibilidade total com `OCI_SSH_PORT` do `deploy-oci.yml`).
+- Exige pelo menos uma chave pública válida em `~/.ssh/authorized_keys` do usuário permitido antes de qualquer alteração.
+- Executa `sshd -t` após gravar o arquivo e faz **rollback automático** caso falhe.
+- Usa `systemctl reload ssh` (preserva a sessão SSH atual).
+
+```bash
+cd /opt/sig-v2  # ou /opt/sgi-v2
+
+# 1) Simulação segura (valida authorized_keys e exibe drop-in planejado)
+sudo bash scripts/oci_ssh_hardening.sh --dry-run --allow-user ubuntu
+
+# 2) Aplicação efetiva (mantenha a sessão atual aberta e teste um novo login em outro terminal!)
+sudo bash scripts/oci_ssh_hardening.sh --apply --allow-user ubuntu
+```
+
+## 5. NO-GO
+
+- Não encerrar a sessão SSH atual após rodar `oci_ssh_hardening.sh --apply` sem antes confirmar novo login em um segundo terminal.
+- Não alterar a porta SSH sem atualizar simultaneamente `OCI_SSH_PORT` nos GitHub Repository Secrets.
 - Não armazenar chave privada de descriptografia (`age` ou `gpg`) dentro da VM OCI.
 - Não executar `docker compose down -v` nem apagar `postgres_data`.
 - Não commitar `.env`, webhooks ou chaves de backup no repositório Git.

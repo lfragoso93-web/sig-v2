@@ -76,6 +76,8 @@ jobs:
               "scripts/oci_host_hardening.sh",
               "scripts/oci_host_security_audit.sh",
               "scripts/oci_offsite_backup_sync.sh",
+              "scripts/oci_offsite_backup_install_timer.sh",
+              "scripts/oci_ssh_hardening.sh",
           ):
               subprocess.run(["bash", "-n", host_script], check=True)
           PY
