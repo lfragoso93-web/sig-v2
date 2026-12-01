@@ -20,12 +20,11 @@ RUN npm run build
 # Nginx 1.30.8-alpine corrige CVE-2026-42533 e CVE-2026-132779 reportadas pelo Trivy no runtime frontend.
 FROM nginx:1.30.8-alpine AS runtime
 
-# O nginx oficial inicia como root para bind em porta privilegiada. Mantemos a
-# porta interna 80 por compatibilidade com Compose/Cloudflare, mas concedemos
-# apenas CAP_NET_BIND_SERVICE ao binário e executamos o runtime como nginx.
+# O nginx roda como usuário não-root (uid 101) na porta 80 sem file capabilities
+# (setcap causa EPERM sob --cap-drop ALL + no-new-privileges:true); o bind na
+# porta 80 é habilitado pelo sysctl net.ipv4.ip_unprivileged_port_start=80.
 RUN apk upgrade --no-cache \
     && apk add --no-cache \
-        libcap \
         'libexpat>=2.8.5-r0' \
         'pcre2>=10.49-r0' \
     && rm /etc/nginx/conf.d/default.conf \
@@ -34,12 +33,24 @@ RUN apk upgrade --no-cache \
         /var/cache/nginx \
         /var/run/nginx.pid \
         /etc/nginx/conf.d \
-        /usr/share/nginx/html \
-    && setcap 'cap_net_bind_service=+ep' /usr/sbin/nginx \
-    && apk del libcap
+        /usr/share/nginx/html
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build --chown=nginx:nginx /app/dist /usr/share/nginx/html
+
+# Quando VITE_API_URL for uma origem absoluta cross-origin, autoriza apenas essa
+# origem no connect-src da CSP (em todas as ocorrências do default.conf).
+ARG VITE_API_URL=""
+RUN case "$VITE_API_URL" in \
+      http://*|https://*) \
+        scheme="${VITE_API_URL%%://*}"; \
+        rest="${VITE_API_URL#*://}"; \
+        host="${rest%%/*}"; \
+        case "$host" in \
+          ""|*[!A-Za-z0-9._:-]*) ;; \
+          *) sed -i "s|connect-src 'self';|connect-src 'self' ${scheme}://${host};|g" /etc/nginx/conf.d/default.conf ;; \
+        esac ;; \
+    esac
 
 USER 101:101
 

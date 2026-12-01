@@ -87,6 +87,7 @@ updates:
   # interval: monthly — actions mudam pouco; weekly gerava PRs desnecessárias.
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "stable-15jun"
     schedule:
       interval: "monthly"
       time: "06:00"
@@ -108,3 +109,43 @@ updates:
           - "gitleaks/*"
           - "github/codeql-action"
           - "hadolint/*"
+
+  # ── Docker (Compose + Dockerfiles) ──────────────────────────────────────────
+  - package-ecosystem: "docker"
+    directory: "/backend"
+    target-branch: "stable-15jun"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Sao_Paulo"
+    open-pull-requests-limit: 3
+    labels:
+      - "dependencies"
+      - "docker"
+
+  - package-ecosystem: "docker"
+    directory: "/frontend"
+    target-branch: "stable-15jun"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Sao_Paulo"
+    open-pull-requests-limit: 3
+    labels:
+      - "dependencies"
+      - "docker"
+
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    target-branch: "stable-15jun"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Sao_Paulo"
+    open-pull-requests-limit: 3
+    labels:
+      - "dependencies"
+      - "docker"

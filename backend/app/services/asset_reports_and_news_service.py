@@ -26,12 +26,12 @@ import json
 import logging
 import re
 import time
-import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Optional
 from urllib.parse import quote_plus
 
+import defusedxml.ElementTree as ET
 import httpx
 
 from app.core.cache import get_redis

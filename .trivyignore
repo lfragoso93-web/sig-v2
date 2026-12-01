@@ -1,4 +1,4 @@
-# Excecoes temporarias do Trivy — revisado em 2026-08-04
+# Excecoes temporarias do Trivy — revisado em 2026-12-01
 # Issue de governanca: #238
 # Responsavel: manutencao SGI v2
 # Regra: remover imediatamente quando houver patch aplicavel ou quando a
@@ -20,14 +20,6 @@ CVE-2024-6345
 # bcrypt 5.0.0 — falso positivo conhecido do Trivy para o pacote instalado.
 # A aplicacao usa bcrypt==5.0.0; revisar quando bcrypt ou a base do Trivy mudar.
 CVE-2024-26130
-
-# nginx 1.28.x — falsos positivos do Trivy para CVEs associados a versoes e
-# codepaths nao aplicaveis a branch estavel utilizada pela imagem frontend.
-# Referencia oficial: https://nginx.org/en/security_advisories.html
-# Revisar em 2026-09-01 ou antes, caso haja backport oficial do Alpine/nginx.
-CVE-2026-42055
-CVE-2026-9256
-CVE-2026-49975
 
 # zlib1g (base Debian 12 Bookworm) — correcao disponivel apenas para Debian 13 (deb13u1);
 # sem patch disponivel no canal de seguranca do Debian 12 Bookworm. Nao exploravel

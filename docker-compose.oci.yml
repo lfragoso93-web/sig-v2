@@ -1,10 +1,45 @@
 services:
+  db:
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+
+  redis:
+    user: redis
+    command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru --save "" --appendonly no
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /data:rw,noexec,nosuid,uid=999,gid=999,size=16m
+      - /tmp:rw,noexec,nosuid,size=16m
+    pids_limit: 64
+
   backend:
     ports: !reset []
     environment:
       ENVIRONMENT: production
       APP_DEBUG: "false"
+      PYTHONDONTWRITEBYTECODE: "1"
+      HOME: /tmp
       RUNTIME_MIGRATION_TARGET: "20261111_fraction_settlements"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Mantemos apenas CHOWN/FOWNER/DAC_OVERRIDE no bounding set porque o deploy
+    # executa `compose exec --user 0` para preparar permissões em /app/artifacts.
+    # O processo principal roda como USER 1000:1000 com zero capabilities efetivas.
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    pids_limit: 256
     healthcheck:
       start_period: 90s
       retries: 5
@@ -16,14 +51,34 @@ services:
       args:
         VITE_API_URL: ${VITE_API_URL:-}
     ports: !reset []
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Permite bind na porta 80 pelo usuário não-root (uid 101) mesmo com
+    # no-new-privileges:true (que bloqueia file capabilities setcap).
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 80
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:rw,noexec,nosuid,uid=101,gid=101,size=64m
+      - /run:rw,noexec,nosuid,uid=101,gid=101,size=4m
+      - /tmp:rw,noexec,nosuid,size=16m
+    pids_limit: 128
     depends_on:
       backend:
         condition: service_healthy
 
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2026.11.2
     restart: unless-stopped
     user: "${CLOUDFLARED_UID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    pids_limit: 64
     environment:
       TUNNEL_TOKEN_FILE: /run/secrets/cloudflare_tunnel_token
     secrets:

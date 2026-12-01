@@ -164,6 +164,16 @@ jobs:
             --extend-ignore=E501,E221 \
             --per-file-ignores="app/models/*.py:F821,F401"
 
+      - name: Security lint (ruff critical rules)
+        working-directory: backend
+        run: |
+          ruff check app \
+            --select S102,S103,S301,S306,S307,S311,S313,S314,S315,S316,S317,S318,S319,S321,S324,S501,S502,S503,S504,S505,S506,S508,S509,S602,S604,S605,S607,S701
+
+      - name: Architecture Doctor (static invariants)
+        working-directory: backend
+        run: python -m app.doctor --all-static --format json
+
       - name: Type check (mypy)
         working-directory: backend
         run: mypy app
@@ -235,6 +245,17 @@ jobs:
       - uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  dependency-review:
+    name: Dependency review – PR diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/dependency-review-action@v4
+        with:
+          config-file: ./.github/dependency-review-config.yml
 
   trivy-repository-scan:
     # Scans de seguranca somente na promocao para main.
@@ -388,6 +409,16 @@ jobs:
         with:
           sarif_file: trivy-backend.sarif
 
+      - name: Validate OCI Compose hardening config
+        run: |
+          mkdir -p .cloudflared
+          printf '%s' 'dummy-ci-token' > .cloudflared/tunnel-token
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.oci.yml config > /tmp/oci-rendered.yml
+          ! grep -E 'published:' /tmp/oci-rendered.yml
+          grep -q 'no-new-privileges:true' /tmp/oci-rendered.yml
+          grep -q 'read_only: true' /tmp/oci-rendered.yml
+          rm -rf .cloudflared /tmp/oci-rendered.yml
+
   build-and-scan-frontend:
     name: Build and scan frontend Docker image
     runs-on: ubuntu-latest
@@ -436,3 +467,27 @@ jobs:
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: trivy-frontend.sarif
+
+      - name: Smoke test hardened frontend container runtime
+        run: |
+          CONTAINER_ID=$(docker run -d \
+            --add-host backend:127.0.0.1 \
+            --read-only \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --sysctl net.ipv4.ip_unprivileged_port_start=80 \
+            --tmpfs /var/cache/nginx:rw,noexec,nosuid,uid=101,gid=101,size=64m \
+            --tmpfs /run:rw,noexec,nosuid,uid=101,gid=101,size=4m \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            -p 127.0.0.1:18080:80 \
+            sig-v2-frontend:ci-${{ github.sha }})
+          trap 'docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true' EXIT
+          sleep 2
+          if ! HEADERS=$(curl -fsSI http://127.0.0.1:18080/); then
+            echo "Hardened frontend container failed to respond; logs:"
+            docker logs "$CONTAINER_ID" || true
+            exit 1
+          fi
+          echo "$HEADERS" | grep -iq 'Content-Security-Policy:'
+          echo "$HEADERS" | grep -iq 'Strict-Transport-Security:'
+          echo "$HEADERS" | grep -iq 'X-Frame-Options: DENY'
