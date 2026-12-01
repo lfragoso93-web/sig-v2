@@ -215,6 +215,18 @@ else
   warn "sshguard não está ativo (Fase 2B: oci_ssh_hardening.sh --apply)"
 fi
 
+if [ -f /etc/sysctl.d/99-sgi-hardening.conf ]; then
+  ok "Hardening sysctl (/etc/sysctl.d/99-sgi-hardening.conf) presente"
+else
+  warn "Hardening sysctl (/etc/sysctl.d/99-sgi-hardening.conf) ausente"
+fi
+
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet auditd 2>/dev/null; then
+  ok "auditd ativo"
+else
+  warn "auditd inativo ou não instalado"
+fi
+
 # 7. Uso de disco raiz
 ROOT_PCT="$(df -P / | awk 'NR == 2 { gsub("%", "", $5); print $5 }')"
 if [ "${ROOT_PCT}" -ge 85 ]; then

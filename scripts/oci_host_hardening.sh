@@ -79,14 +79,30 @@ if [ "${MODE}" = "apply" ] && [ "$(id -u)" -ne 0 ]; then
   fail "--apply requer execução como root (use sudo)"
 fi
 
-# 1. Pacotes de segurança e auditoria (unattended-upgrades + lynis)
+# 1. Pacotes de segurança e auditoria (unattended-upgrades + lynis + ferramentas leves Lynis)
 if [ "${MODE}" = "dry-run" ]; then
-  log "[dry-run] Instalaria pacotes: unattended-upgrades apt-listchanges lynis"
+  log "[dry-run] Instalaria pacotes: unattended-upgrades apt-listchanges lynis libpam-tmpdir debsums apt-show-versions auditd"
   log "[dry-run] Escreveria /etc/apt/apt.conf.d/20auto-upgrades e /etc/apt/apt.conf.d/51sgi-unattended-upgrades (Automatic-Reboot=false)"
 else
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y --no-install-recommends unattended-upgrades apt-listchanges lynis
+  apt-get install -y --no-install-recommends \
+    unattended-upgrades \
+    apt-listchanges \
+    lynis \
+    libpam-tmpdir \
+    debsums \
+    apt-show-versions \
+    auditd
+
+  # Remove configurações residuais de pacotes já desinstalados (Lynis PKGS-7346)
+  RESIDUAL_PKGS="$(dpkg --list | awk '/^rc/ {print $2}' || true)"
+  if [ -n "${RESIDUAL_PKGS}" ]; then
+    # shellcheck disable=SC2086
+    dpkg --purge ${RESIDUAL_PKGS} >/dev/null || true
+    log "OK: pacotes residuais (estado rc) purgados"
+  fi
+  systemctl enable --now auditd || true
 
   cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
@@ -229,6 +245,90 @@ EOF
   systemctl daemon-reload
   systemctl enable --now sgi-host-security-audit.timer
   log "OK: timer semanal sgi-host-security-audit.timer habilitado"
+fi
+
+# 5. Hardening adicional de kernel, limites, protocolos, banners e login.defs (Lynis)
+SYSCTL_FILE="/etc/sysctl.d/99-sgi-hardening.conf"
+LIMITS_FILE="/etc/security/limits.d/99-sgi-coredump.conf"
+MODPROBE_FILE="/etc/modprobe.d/99-sgi-blacklist.conf"
+
+if [ "${MODE}" = "dry-run" ]; then
+  log "[dry-run] Escreveria ${SYSCTL_FILE} (hardening de kernel/rede compatível com Docker, sem alterar ip_forward)"
+  log "[dry-run] Escreveria ${LIMITS_FILE} (desabilita core dumps), ${MODPROBE_FILE} (blacklist dccp/sctp/rds/tipc/usb-storage)"
+  log "[dry-run] Configuraria banners legais em /etc/issue e /etc/issue.net e endureceria /etc/login.defs (UMASK 027, PASS_MIN/MAX_DAYS, SHA_CRYPT rounds)"
+else
+  cat > "${SYSCTL_FILE}" <<'EOF'
+# Managed by SGI v2 scripts/oci_host_hardening.sh (Lynis KRNL-6000)
+# Nota: net.ipv4.ip_forward permanece gerenciado pelo Docker (não desabilitar).
+fs.suid_dumpable = 0
+kernel.dmesg_restrict = 1
+kernel.kptr_restrict = 2
+kernel.sysrq = 0
+kernel.yama.ptrace_scope = 1
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.log_martians = 1
+net.ipv4.conf.default.log_martians = 1
+net.ipv4.conf.all.rp_filter = 1
+net.ipv4.conf.default.rp_filter = 1
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+net.ipv4.icmp_ignore_bogus_error_responses = 1
+net.ipv4.tcp_syncookies = 1
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+EOF
+  chmod 0644 "${SYSCTL_FILE}"
+  sysctl --system >/dev/null
+  log "OK: ${SYSCTL_FILE} aplicado via sysctl --system"
+
+  cat > "${LIMITS_FILE}" <<'EOF'
+# Managed by SGI v2 scripts/oci_host_hardening.sh (Lynis KRNL-5820)
+* hard core 0
+* soft core 0
+EOF
+  chmod 0644 "${LIMITS_FILE}"
+
+  cat > "${MODPROBE_FILE}" <<'EOF'
+# Managed by SGI v2 scripts/oci_host_hardening.sh (Lynis NETW-3200 / USB-1000)
+install dccp /bin/true
+install sctp /bin/true
+install rds /bin/true
+install tipc /bin/true
+install usb-storage /bin/true
+EOF
+  chmod 0644 "${MODPROBE_FILE}"
+
+  BANNER_TEXT="Authorized access only. All activity on this SGI production host may be monitored and audited."
+  printf '%s\n' "${BANNER_TEXT}" > /etc/issue
+  printf '%s\n' "${BANNER_TEXT}" > /etc/issue.net
+  chmod 0644 /etc/issue /etc/issue.net
+
+  python3 - <<'PY'
+import re
+from pathlib import Path
+
+path = Path("/etc/login.defs")
+if path.exists():
+    text = path.read_text(encoding="utf-8")
+    desired = {
+        "UMASK": "027",
+        "PASS_MIN_DAYS": "1",
+        "PASS_MAX_DAYS": "365",
+        "SHA_CRYPT_MIN_ROUNDS": "5000",
+        "SHA_CRYPT_MAX_ROUNDS": "10000",
+    }
+    for key, value in desired.items():
+        pattern = re.compile(rf"^[#\s]*{key}\b.*$", re.MULTILINE)
+        replacement = f"{key}\t\t{value}"
+        if pattern.search(text):
+            text = pattern.sub(replacement, text, count=1)
+        else:
+            text += f"\n{replacement}\n"
+    path.write_text(text, encoding="utf-8")
+PY
+  log "OK: limits, modprobe blacklist, banners legais e /etc/login.defs endurecidos"
 fi
 
 log "Concluído (${MODE})."
