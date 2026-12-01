@@ -17,8 +17,8 @@ ENV VITE_API_URL=$VITE_API_URL
 RUN npm run build
 
 # ── Stage 2: Serve com Nginx ──────────────────────────────────────────────────
-# Nginx 1.30.4+ corrige a CVE-2026-42533 reportada pelo Trivy no runtime frontend.
-FROM nginx:1.30.7-alpine AS runtime
+# Nginx 1.30.8-alpine corrige CVE-2026-42533 e CVE-2026-132779 reportadas pelo Trivy no runtime frontend.
+FROM nginx:1.30.8-alpine AS runtime
 
 # O nginx oficial inicia como root para bind em porta privilegiada. Mantemos a
 # porta interna 80 por compatibilidade com Compose/Cloudflare, mas concedemos
