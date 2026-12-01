@@ -532,6 +532,10 @@ Auditoria abrangente e implementação de otimizações de I/O e consultas SQL:
 15. **Higiene de Rotas, Determinismo Temporal e Resiliência (Onda 4):** Eliminação da rota duplicada `/api/v1/irpf/{portfolio_id}/irpf` no FastAPI (`main.py`) unificando a superfície canônica em `/api/v1/portfolios/{portfolio_id}/irpf`, atualização do smoke test operacional (`test_ready_http_smoke.py`), saneamento de `datetime.utcnow()` obsoleto no Python 3.12 em `ticker_change_processor.py`, injeção canônica de `Clock` em `goals_service.py`, configuração de loop scope explícito no `pytest.ini`, eliminação de avisos assíncronos no Vitest (`AddTransactionModal.test.tsx`) e calibração de `gcTime` e `refetchOnWindowFocus` no TanStack Query v5.
 
 
+## Rebaseline de Segurança e Dependências - 30/11/2026
+
+Consolidação direta em `stable-15jun` dos PRs Dependabot #599-#608 (`httpx 0.29.0`, `redis 8.2.0`, `pypdf >=7.2.0`, `email-validator 2.4.0`, `reportlab 5.1.2`, `react-router-dom ^7.18.7`, `@types/react ^19.3.3`, `@tanstack/react-query ^5.108.4`, `recharts ^3.11.1`, `vite ^8.4.0`, `autoprefixer ^10.7.0`, `postcss ^8.5.33` e `typescript-eslint ^8.74.0`) e renovação do layer Debian no `backend/Dockerfile` (`ARG SECURITY_REFRESH=2026-11-30`) para correção dos alertas Trivy #442 (`libzstd1` HIGH / `CVE-2026-124851`) e #443-#444 (`login.defs`/`passwd` / `CVE-2026-135901`). Os alertas permanecem abertos até nova varredura do SHA publicado em `main`.
+
 ## Rebaseline de Segurança e Dependências - 24/11/2026
 
 Consolidação direta em `stable-15jun` dos PRs Dependabot #584, #585, #588 e #590-#596, correção do gate Flake8, atualização do runtime frontend para `nginx:1.30.7-alpine` e renovação do layer Debian backend sem o cliente PostgreSQL 17 redundante. A revisão acumulada também preserva `applied_at` como UTC naive conforme o contrato PostgreSQL e deduplica metas de classe normalizadas com semântica last-value-wins antes do upsert em lote. O bloco só pode seguir para `main` após suíte completa, build das imagens, auditorias de dependências e nova análise CodeQL/Trivy do SHA exato. Alertas históricos permanecem abertos até o scanner confirmar a correção.

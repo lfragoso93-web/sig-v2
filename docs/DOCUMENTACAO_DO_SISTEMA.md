@@ -296,6 +296,7 @@ As tarefas em lote e rotinas de manutenção periódica são gerenciadas pelo **
 
 O SGI atende aos mais rígidos padrões de segurança da informação e governança corporativa:
 
+- **Rebaseline de 30/11/2026:** consolidação em `stable-15jun` dos PRs Dependabot #599-#608 (backend e frontend) e atualização de `ARG SECURITY_REFRESH=2026-11-30` em `backend/Dockerfile` para aplicar os patches Debian de `libzstd1` (`CVE-2026-124851`, HIGH) e `shadow` (`CVE-2026-135901`) identificados pelo Trivy no scan de 30/11/2026.
 - **Rebaseline de 24/11/2026:** os PRs Dependabot #584, #585, #588 e #590-#596 foram consolidados em `stable-15jun`; o runtime web passou a `nginx:1.30.7-alpine` e o backend passou a invalidar o layer Debian de segurança, removendo o cliente PostgreSQL 17 redundante e preservando os binários PG16 canônicos. CodeQL, Trivy, Gitleaks, pip-audit e npm audit permanecem gates obrigatórios e devem avaliar o SHA exato antes da promoção para `main`.
 
 ### 8.1 Autenticação e Credenciais

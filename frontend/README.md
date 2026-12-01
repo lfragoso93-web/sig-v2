@@ -14,15 +14,15 @@ Guia técnico, arquitetural e operacional do frontend do **SGI v2 (Sistema de Ge
 O frontend do SGI v2 é uma aplicação Single Page Application (SPA) moderna, determinística e altamente responsiva construída com a stack contemporânea:
 - **Framework & Runtime:** **React 19** (`^19.3.1`) com **React DOM 19**
 - **Tipagem Estrita:** **TypeScript 6** (`^6.0.3`)
-- **Build Tool & Bundler:** **Vite 8** (`^8.3.6`)
+- **Build Tool & Bundler:** **Vite 8** (`^8.4.0`)
 - **Design System & Estilização:** **Tailwind CSS v4** (`^4.3.4`) com suporte unificado a Dark/Light mode
-- **Gerenciamento de Estado de Servidor:** **TanStack Query v5** (`^5.106.1`)
-- **Gerenciamento de Estado Global:** **Zustand 5** (`^5.0.15`)
-- **Roteamento:** **React Router 7** (`^7.18.4`)
+- **Gerenciamento de Estado de Servidor:** **TanStack Query v5** (`^5.108.4`)
+- **Gerenciamento de Estado Global:** **Zustand 5** (`^5.1.0`)
+- **Roteamento:** **React Router 7** (`^7.18.7`)
 - **Formulários & Schemas:** **React Hook Form 7** (`^7.91.0`) e validação estrita com **Zod 4** (`^4.5.4`)
-- **Gráficos e Visualizações:** **Recharts 3** (`^3.10.1`)
-- **Ícones:** **Lucide React** (`^1.59.0`)
-- **Suíte de Testes:** **Vitest 5** (`^5.0.5`) com Testing Library e JSDOM 31 (`^31.0.0`)
+- **Gráficos e Visualizações:** **Recharts 3** (`^3.11.1`)
+- **Ícones:** **Lucide React** (`^1.79.0`)
+- **Suíte de Testes:** **Vitest 5** (`^5.1.1`) com Testing Library e JSDOM 31 (`^31.0.0`)
 
 ---
 
@@ -170,6 +170,8 @@ npm run build
 Compila os assets estáticos minificados em `frontend/dist/` e executa o script de validação de bundle.
 
 ### 4.6 Auditoria de Dependências de Segurança
+
+Baseline de 30/11/2026: consolidação dos PRs Dependabot #599, #600, #606, #607 e #608 com `react-router-dom ^7.18.7`, `@types/react ^19.3.3`, `@tanstack/react-query ^5.108.4`, `recharts ^3.11.1`, `vite ^8.4.0`, `autoprefixer ^10.7.0`, `postcss ^8.5.33` e `typescript-eslint ^8.74.0` (0 vulnerabilidades no `npm audit`).
 
 Baseline de 24/11/2026: `lucide-react ^1.77.0`, `zustand ^5.1.0`, `@tailwindcss/vite ^4.3.5`, `vitest`/`@vitest/coverage-v8 ^5.1.1`, `eslint ^10.15.0` e `typescript-eslint ^8.73.0`, consolidando os PRs Dependabot #584, #585, #588, #590 e #593. O alinhamento Vitest/Coverage evita peer dependency divergente. O runtime usa `nginx:1.30.7-alpine`; o gate Trivy da imagem permanece obrigatório antes de release.
 
