@@ -87,8 +87,16 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 if command -v unattended-upgrade >/dev/null 2>&1; then
-  unattended-upgrade >> "${LOG_FILE}" 2>&1 || true
+  UPGRADE_RC=0
+  unattended-upgrade >> "${LOG_FILE}" 2>&1 || UPGRADE_RC=$?
+  if [ "${UPGRADE_RC}" -ne 0 ]; then
+    log "ERRO: unattended-upgrade falhou (exit=${UPGRADE_RC}); abortando manutenção sem reboot."
+    exit "${UPGRADE_RC}"
+  fi
   log "OK: unattended-upgrade executado"
+else
+  log "ERRO: binário 'unattended-upgrade' não encontrado; abortando manutenção."
+  exit 1
 fi
 
 apt-get autoremove -y --purge >> "${LOG_FILE}" 2>&1 || true
