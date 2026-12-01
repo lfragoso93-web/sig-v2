@@ -173,7 +173,7 @@ Compila os assets estáticos minificados em `frontend/dist/` e executa o script 
 
 Hardening Fase 1 (01/12/2026): `frontend/nginx.conf` passa a emitir `Strict-Transport-Security` e `Content-Security-Policy` sem `unsafe-eval` tanto no bloco raiz quanto em `/index.html`, com permissões explícitas para Fontshare, Google Fonts e ícones Brapi. O CI valida o runtime do container Nginx com `read_only`, `cap_drop: ALL`, `no-new-privileges:true` e `net.ipv4.ip_unprivileged_port_start=80`, e o `security-deep-scan.yml` passa a auditar semanalmente a imagem `frontend` (Trivy) e `audit-ci`.
 
-Baseline de 01/12/2026: atualização do runtime web para `nginx:1.30.8-alpine` (correção de `CVE-2026-132779`, alerta Trivy #445) e consolidação do PR Dependabot #609 (`eslint ^10.16.0`).
+Baseline de 01/12/2026: atualização do runtime web para `nginx:1.30.8-alpine` (correção de `CVE-2026-132779`, alerta Trivy #445) e consolidação dos PRs Dependabot #609 (`eslint ^10.16.0`) e #612 (`cross-spawn 7.1.2`, correção do alerta Dependabot CRITICAL #96 / `CVE-2026-137199`).
 
 Baseline de 30/11/2026: consolidação dos PRs Dependabot #599, #600, #606, #607 e #608 com `react-router-dom ^7.18.7`, `@types/react ^19.3.3`, `@tanstack/react-query ^5.108.4`, `recharts ^3.11.1`, `vite ^8.4.0`, `autoprefixer ^10.7.0`, `postcss ^8.5.33` e `typescript-eslint ^8.74.0` (0 vulnerabilidades no `npm audit`).
 

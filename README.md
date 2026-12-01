@@ -16,7 +16,7 @@ Plataforma corporativa e determinística para acompanhamento, consolidação pat
 
 ### Baseline de segurança e dependências - 01/12/2026
 
-`stable-15jun` eleva a imagem web para `nginx:1.30.8-alpine` (corrigindo o alerta Trivy MEDIUM #445 / `CVE-2026-132779`) e consolida o PR Dependabot #609 (`eslint ^10.16.0`), zerando os alertas Trivy e CodeQL pendentes após nova varredura em `main`.
+`stable-15jun` eleva a imagem web para `nginx:1.30.8-alpine` (corrigindo o alerta Trivy MEDIUM #445 / `CVE-2026-132779`) e consolida os PRs Dependabot #609 (`eslint ^10.16.0`) e #612 (`cross-spawn 7.1.2`, corrigindo o alerta Dependabot CRITICAL #96 / `CVE-2026-137199`), zerando os alertas Trivy, Dependabot e CodeQL após nova varredura em `main`.
 
 ### Baseline de segurança e dependências - 30/11/2026
 

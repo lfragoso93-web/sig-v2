@@ -534,7 +534,7 @@ Auditoria abrangente e implementação de otimizações de I/O e consultas SQL:
 
 ## Rebaseline de Segurança Frontend - 01/12/2026
 
-Atualização do runtime frontend para `nginx:1.30.8-alpine` (`frontend/Dockerfile`) para mitigar o alerta Trivy MEDIUM #445 (`CVE-2026-132779`) e consolidação do PR Dependabot #609 (`eslint ^10.16.0`), mantendo 0 vulnerabilidades no `npm audit` e os pisos de segurança Alpine (`libexpat`, `pcre2`).
+Atualização do runtime frontend para `nginx:1.30.8-alpine` (`frontend/Dockerfile`) para mitigar o alerta Trivy MEDIUM #445 (`CVE-2026-132779`) e consolidação dos PRs Dependabot #609 (`eslint ^10.16.0`) e #612 (`cross-spawn 7.1.2`, corrigindo o alerta Dependabot CRITICAL #96 / `CVE-2026-137199`), mantendo 0 vulnerabilidades no `npm audit` e os pisos de segurança Alpine (`libexpat`, `pcre2`).
 
 ## Rebaseline de Segurança e Dependências - 30/11/2026
 
