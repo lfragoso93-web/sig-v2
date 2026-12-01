@@ -1,6 +1,6 @@
 # ---- PostgreSQL 16 client stage ----
 # Keep dump/restore binaries on the same major as the PostgreSQL server.
-FROM postgres:16-bookworm AS postgres-client
+FROM postgres:19-bookworm AS postgres-client
 
 # ---- deps stage ----
 FROM python:3.12-slim AS deps
