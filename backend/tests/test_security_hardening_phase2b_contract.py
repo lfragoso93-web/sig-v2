@@ -66,6 +66,7 @@ def test_ci_validates_phase2b_scripts_and_all_actions_remain_sha_pinned() -> Non
     ci_source = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "scripts/oci_ssh_hardening.sh" in ci_source
     assert "scripts/oci_offsite_backup_install_timer.sh" in ci_source
+    assert "scripts/oci_host_maintenance.sh" in ci_source
 
     for wf_path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
         wf_text = wf_path.read_text(encoding="utf-8")
@@ -74,6 +75,22 @@ def test_ci_validates_phase2b_scripts_and_all_actions_remain_sha_pinned() -> Non
             assert re.fullmatch(r"[0-9a-f]{40}", ref), (
                 f"{wf_path.name} uses unpinned action reference: {match.group(1)}"
             )
+
+
+def test_oci_host_maintenance_script_and_biweekly_timer_contract() -> None:
+    maint = (ROOT / "scripts" / "oci_host_maintenance.sh").read_text(encoding="utf-8")
+    hardening = (ROOT / "scripts" / "oci_host_hardening.sh").read_text(encoding="utf-8")
+
+    assert 'MODE="dry-run"' in maint
+    assert "unattended-upgrade" in maint
+    assert "/var/run/reboot-required" in maint
+    assert 'psql -U "${POSTGRES_USER:-sgi}" -d "${POSTGRES_DB:-sgi}" -c "CHECKPOINT;"' in maint
+    assert 'shutdown -r +1 "SGI v2 biweekly maintenance reboot"' in maint
+    assert "compose down -v" not in maint
+
+    assert "sgi-host-maintenance.timer" in hardening
+    assert "OnCalendar=*-*-01,15 06:00:00 UTC" in hardening
+    assert "Persistent=false" in hardening
 
 
 def test_runbook_documents_phase2b_ssh_and_offsite_timer() -> None:

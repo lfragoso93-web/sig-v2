@@ -69,7 +69,9 @@ resolve_app_dir() {
 
 APP_DIR="$(resolve_app_dir)"
 AUDIT_SCRIPT="${APP_DIR}/scripts/oci_host_security_audit.sh"
+MAINT_SCRIPT="${APP_DIR}/scripts/oci_host_maintenance.sh"
 [ -f "${AUDIT_SCRIPT}" ] || fail "script de auditoria não encontrado em ${AUDIT_SCRIPT}"
+[ -f "${MAINT_SCRIPT}" ] || fail "script de manutenção não encontrado em ${MAINT_SCRIPT}"
 
 log "Modo: ${MODE}"
 log "Diretório da aplicação: ${APP_DIR}"
@@ -248,6 +250,45 @@ EOF
   systemctl daemon-reload
   systemctl enable --now sgi-host-security-audit.timer
   log "OK: timer semanal sgi-host-security-audit.timer habilitado"
+fi
+
+# 4b. Systemd service + timer quinzenal de manutenção (updates de segurança + reboot condicional às 03:00 BRT)
+MAINT_SERVICE_PATH="/etc/systemd/system/sgi-host-maintenance.service"
+MAINT_TIMER_PATH="/etc/systemd/system/sgi-host-maintenance.timer"
+
+if [ "${MODE}" = "dry-run" ]; then
+  log "[dry-run] Criaria ${MAINT_SERVICE_PATH} e ${MAINT_TIMER_PATH} (quinzenal: dias 1 e 15 às 06:00 UTC / 03:00 BRT, Persistent=false)"
+else
+  cat > "${MAINT_SERVICE_PATH}" <<EOF
+[Unit]
+Description=SGI v2 Biweekly OCI Host Maintenance (Security Updates + Conditional Reboot)
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+Nice=15
+IOSchedulingClass=idle
+Environment=SGI_APP_DIR=${APP_DIR}
+ExecStart=/usr/bin/env bash ${MAINT_SCRIPT} --apply --app-dir ${APP_DIR}
+EOF
+
+  cat > "${MAINT_TIMER_PATH}" <<'EOF'
+[Unit]
+Description=Run SGI v2 Biweekly OCI Host Maintenance on day 1 and 15 (03:00 BRT / 06:00 UTC)
+
+[Timer]
+OnCalendar=*-*-01,15 06:00:00 UTC
+RandomizedDelaySec=10m
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+EOF
+
+  chmod 0644 "${MAINT_SERVICE_PATH}" "${MAINT_TIMER_PATH}"
+  systemctl daemon-reload
+  systemctl enable --now sgi-host-maintenance.timer
+  log "OK: timer quinzenal sgi-host-maintenance.timer habilitado (dias 1 e 15 às 06:00 UTC / 03:00 BRT)"
 fi
 
 # 5. Hardening adicional de kernel, limites, protocolos, banners e login.defs (Lynis)
