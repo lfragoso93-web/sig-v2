@@ -10,6 +10,10 @@ Plataforma corporativa e determinística para acompanhamento, consolidação pat
 - **Backend:** Python 3.12+, FastAPI, SQLAlchemy 2.0 Async (`asyncpg`), Alembic (head `20261114_perf_query_indexes`, 72 revisões), PostgreSQL 16, Redis 7 e APScheduler (12 jobs canônicos).
 - **Frontend:** React 19 (`^19.3.1`), TypeScript 6 (`^6.0.3`, major 7 bloqueado até compatibilidade do `typescript-eslint`), Vite 8 (`^8.4.0`), Tailwind CSS v4 (`^4.3.4`), TanStack Query v5 (`^5.108.4`), Recharts (`^3.11.1`), Zustand e Vitest.
 
+### Baseline de segurança e dependências - 01/12/2026
+
+`stable-15jun` eleva a imagem web para `nginx:1.30.8-alpine` (corrigindo o alerta Trivy MEDIUM #445 / `CVE-2026-132779`) e consolida o PR Dependabot #609 (`eslint ^10.16.0`), zerando os alertas Trivy e CodeQL pendentes após nova varredura em `main`.
+
 ### Baseline de segurança e dependências - 30/11/2026
 
 `stable-15jun` consolida os PRs Dependabot #599-#608 e renova o layer Debian do backend (`ARG SECURITY_REFRESH=2026-11-30`) para mitigar os alertas Trivy #442 (`libzstd1` HIGH / `CVE-2026-124851`) e #443-#444 (`login.defs`/`passwd` / `CVE-2026-135901`). O backend atualiza `httpx 0.29.0`, `redis 8.2.0`, `pypdf >=7.2.0`, `email-validator 2.4.0` e `reportlab 5.1.2`; o frontend atualiza `react-router-dom ^7.18.7`, `@types/react ^19.3.3`, `@tanstack/react-query ^5.108.4`, `recharts ^3.11.1`, `vite ^8.4.0`, `autoprefixer ^10.7.0`, `postcss ^8.5.33` e `typescript-eslint ^8.74.0`. Alertas Trivy/CodeQL antigos só são encerrados após nova análise do SHA publicado em `main`.
