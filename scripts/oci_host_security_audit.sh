@@ -325,10 +325,31 @@ def load_dotenv_map(path: Path) -> dict[str, str]:
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
         key, val = line.split("=", 1)
         val = val.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-            val = val[1:-1]
+        if val and val[0] in ("'", '"'):
+            quote = val[0]
+            buf: list[str] = []
+            escaped = False
+            closed = False
+            for ch in val[1:]:
+                if quote == '"' and not escaped and ch == "\\":
+                    escaped = True
+                    continue
+                if not escaped and ch == quote:
+                    closed = True
+                    break
+                buf.append(ch)
+                escaped = False
+            if closed:
+                val = "".join(buf)
+        else:
+            for idx, ch in enumerate(val):
+                if ch == "#" and (idx == 0 or val[idx - 1].isspace()):
+                    val = val[:idx].rstrip()
+                    break
         values[key.strip()] = val
     return values
 
