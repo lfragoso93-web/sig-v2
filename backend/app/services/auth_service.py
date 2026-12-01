@@ -485,8 +485,7 @@ async def reset_password(
     jti = payload.get("jti")
     if jti and await is_blacklisted(jti):
         logger.warning(
-            "Tentativa de reutilizacao de token de reset bloqueada: jti=%s ip=%s",
-            sanitize_log_value(jti),
+            "Tentativa de reutilizacao de link de recuperacao bloqueada: ip=%s",
             sanitize_log_value(ip_address or "unknown"),
         )
         raise HTTPException(

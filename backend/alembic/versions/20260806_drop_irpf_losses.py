@@ -26,7 +26,7 @@ _TABLE = "irpf_losses"
 
 def _assert_empty(bind: sa.engine.Connection) -> None:
     row_count = int(
-        bind.execute(sa.text(f'SELECT COUNT(*) FROM "{_TABLE}"')).scalar_one()
+        bind.execute(sa.select(sa.func.count()).select_from(sa.table(_TABLE))).scalar_one()
     )
     if row_count:
         raise RuntimeError(

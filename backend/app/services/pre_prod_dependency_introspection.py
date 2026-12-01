@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from sqlalchemy import text
+from sqlalchemy import inspect as sa_inspect, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.pre_prod_dependency_graph import (
@@ -125,20 +125,26 @@ async def _discover_sqlite_dependencies(
     session: AsyncSession,
     tables: list[str],
 ) -> list[TableDependency]:
-    dependencies: list[TableDependency] = []
     for table in tables:
-        # Nomes vieram do inventário/metadata e são validados antes de interpolar.
         if not table.replace("_", "a").isalnum() or table[0].isdigit():
             raise ValueError(f"unsafe SQLite table name: {table!r}")
-        result = await session.execute(text(f'PRAGMA foreign_key_list("{table}")'))
-        for row in result:
-            dependency = str(row[2])
-            constraint_name = f"sqlite_fk_{table}_{int(row[0])}"
-            dependencies.append(
-                TableDependency(
-                    dependent=table,
-                    dependency=dependency,
-                    constraint_name=constraint_name,
+
+    connection = await session.connection()
+
+    def _inspect_fks(sync_conn: object) -> list[TableDependency]:
+        inspector = sa_inspect(sync_conn)
+        discovered: list[TableDependency] = []
+        for table in tables:
+            for idx, fk in enumerate(inspector.get_foreign_keys(table, schema="main")):
+                dependency = str(fk["referred_table"])
+                constraint_name = str(fk.get("name") or f"sqlite_fk_{table}_{idx}")
+                discovered.append(
+                    TableDependency(
+                        dependent=table,
+                        dependency=dependency,
+                        constraint_name=constraint_name,
+                    )
                 )
-            )
-    return dependencies
+        return discovered
+
+    return await connection.run_sync(_inspect_fks)

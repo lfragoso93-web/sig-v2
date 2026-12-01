@@ -127,3 +127,36 @@ NO-GO:
 - Publishing backend/frontend host ports in Compose.
 - Exposing PostgreSQL, Redis, or backend publicly.
 - Committing the tunnel token.
+
+## 9. Cloudflare Free Edge Hardening Baseline (Applied 2026-12-01)
+
+Zone: `lfconsultoria.dpdns.org` (plan: Free Website). Applied and verified via Cloudflare API on 2026-12-01:
+
+### 9.1 SSL/TLS, HSTS and CSP Compatibility
+
+- `ssl`: `full`
+- `always_use_https`: `on`
+- `min_tls_version`: `1.2`
+- `tls_1_3`: `on`
+- `automatic_https_rewrites`: `on`
+- `security_header.strict_transport_security`: `enabled: true`, `max_age: 31536000`, `nosniff: true`, `include_subdomains: false`, `preload: false`
+- `email_obfuscation`: `off` (prevents `/cdn-cgi/scripts/...` injection conflicting with strict `script-src 'self'` CSP)
+- `rocket_loader`: `off` (must stay disabled to preserve React/Vite SPA and strict CSP)
+
+### 9.2 WAF Custom Rules (`http_request_firewall_custom`, 5/5 Free rules)
+
+1. `SGI: Block common vulnerability scanners and sensitive paths` (`block`) — blocks `/.env`, `/.git`, `/wp-`, `phpmyadmin`, `.php`, `/actuator`, `xmlrpc`.
+2. `SGI: Block unused HTTP methods` (`block`) — allows only `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `HEAD` on `sgi.lfconsultoria.dpdns.org`.
+3. `SGI: Block malformed auth requests` (`block`) — blocks empty `User-Agent`, `HTTP/1.0`, or methods outside `GET`/`POST`/`OPTIONS` targeting `/api/v1/auth/*`.
+4. `SGI: Challenge high threat score traffic` (`managed_challenge`) — challenges `cf.threat_score gt 10`.
+5. `SGI: Managed Challenge for traffic outside Brazil` (`managed_challenge`) — challenges `ip.src.country ne "BR"` (preserves access when travelling or using VPN without hard-blocking).
+
+### 9.3 Edge Rate Limiting, Cache Bypass, Bots and Alerts
+
+- **Rate Limiting (`http_ratelimit`, 1/1 Free rule):** `POST /api/v1/auth/*` on `sgi.lfconsultoria.dpdns.org` capped at `10 req / 10s` per `(cf.colo.id, ip.src)` → `block` for 10s (complements FastAPI `SlowAPI`).
+- **Cache Bypass (`http_request_cache_settings`):** explicit `cache: false` for `/api/*` and `/index.html` on `sgi.lfconsultoria.dpdns.org`.
+- **Bots:** `ai_bots_protection: block`, `browser_check: on`, `security_level: medium`.
+- **Bot Fight Mode (`fight_mode`):** intentionally kept `false` (`enable_js: false`) because Cloudflare JavaScript Detections injects an inline `<script>` incompatible with static `script-src 'self'` CSP without per-request nonces.
+- **Email Notifications (Free):**
+  - `SGI Production Tunnel Health Alert` (`tunnel_health_event` scoped to production tunnel `sgi`);
+  - `SGI HTTP DDoS Attack Alert` (`dos_attack_l7`).

@@ -210,7 +210,8 @@ async def test_duplicate_table_names_do_not_duplicate_introspection() -> None:
     assert dependencies == []
     assert (
         sum(
-            statement.upper().startswith("PRAGMA FOREIGN_KEY_LIST")
+            statement.upper().startswith("PRAGMA")
+            and "FOREIGN_KEY_LIST" in statement.upper()
             for statement in statements
         )
         == 1

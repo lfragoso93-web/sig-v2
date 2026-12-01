@@ -53,7 +53,10 @@ async def blacklist_token(jti: str, exp: float) -> None:
                 _jti_redis_key(jti), str(exp_float), ex=ttl_seconds
             )
         except Exception as exc:
-            logger.warning("Falha ao gravar blacklist de token no Redis: %s", exc)
+            logger.warning(
+                "Falha ao gravar revogacao de sessao no Redis: %s",
+                type(exc).__name__,
+            )
 
     async with _lock:
         _purge_expired()

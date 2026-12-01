@@ -9,7 +9,7 @@ import re
 from typing import Any, Mapping
 from uuid import uuid4
 
-from sqlalchemy import text
+from sqlalchemy import func, select, table as sa_table
 from sqlalchemy.engine import Connection
 
 _SAFE_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -61,7 +61,9 @@ def capture_counts(
 ) -> dict[str, Any]:
     tables = []
     for name in sorted(classifications):
-        count = connection.execute(text(f'SELECT count(*) FROM "{name}"')).scalar_one()
+        count = connection.execute(
+            select(func.count()).select_from(sa_table(name))
+        ).scalar_one()
         if not isinstance(count, int) or isinstance(count, bool) or count < 0:
             raise IsolatedCleanupReconciliationError("invalid database row count")
         tables.append({"name": name, "classification": classifications[name], "row_count": count})

@@ -24,7 +24,7 @@ _LEGACY_TABLES = ("dividends", "dividends_sync_jobs")
 
 def _assert_empty(bind: sa.engine.Connection, table_name: str) -> None:
     row_count = int(
-        bind.execute(sa.text(f'SELECT COUNT(*) FROM "{table_name}"')).scalar_one()
+        bind.execute(sa.select(sa.func.count()).select_from(sa.table(table_name))).scalar_one()
     )
     if row_count:
         raise RuntimeError(

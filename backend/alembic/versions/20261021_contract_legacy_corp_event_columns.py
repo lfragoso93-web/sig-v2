@@ -23,7 +23,7 @@ def _assert_canonical_integrity(bind: sa.engine.Connection) -> None:
     unbacked_count = int(
         bind.execute(
             sa.text(
-                f"SELECT COUNT(*) FROM {_TABLE} "
+                "SELECT COUNT(*) FROM corporate_events "
                 "WHERE quantity_factor IS NULL OR source_event_id IS NULL"
             )
         ).scalar_one()
@@ -111,7 +111,7 @@ def downgrade() -> None:
     # Repopulate restored columns from canonical values
     op.execute(
         sa.text(
-            f"UPDATE {_TABLE} "
+            "UPDATE corporate_events "
             "SET event_date = effective_date, ratio = quantity_factor "
             "WHERE effective_date IS NOT NULL"
         )

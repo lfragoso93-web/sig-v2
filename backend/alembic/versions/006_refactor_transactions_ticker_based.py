@@ -117,8 +117,15 @@ def upgrade() -> None:
     conn.execute(text("DROP INDEX IF EXISTS ix_transactions_asset_id;"))
 
     # 8. Remove colunas antigas
-    for col in ('asset_id', 'transaction_type', 'unit_price', 'total_cost', 'broker', 'is_day_trade'):
-        conn.execute(text(f"ALTER TABLE transactions DROP COLUMN IF EXISTS {col};"))
+    for stmt in (
+        text("ALTER TABLE transactions DROP COLUMN IF EXISTS asset_id;"),
+        text("ALTER TABLE transactions DROP COLUMN IF EXISTS transaction_type;"),
+        text("ALTER TABLE transactions DROP COLUMN IF EXISTS unit_price;"),
+        text("ALTER TABLE transactions DROP COLUMN IF EXISTS total_cost;"),
+        text("ALTER TABLE transactions DROP COLUMN IF EXISTS broker;"),
+        text("ALTER TABLE transactions DROP COLUMN IF EXISTS is_day_trade;"),
+    ):
+        conn.execute(stmt)
 
     # 9. Cria index no ticker
     conn.execute(text("""
@@ -131,19 +138,22 @@ def downgrade() -> None:
 
     conn.execute(text("DROP INDEX IF EXISTS ix_transactions_ticker;"))
 
-    for col, definition in [
-        ('asset_id',        'INTEGER NULL'),
-        ('transaction_type','VARCHAR(50) NULL'),
-        ('unit_price',      'NUMERIC(18,8) NULL'),
-        ('total_cost',      'NUMERIC(18,2) NULL'),
-        ('broker',          'VARCHAR(100) NULL'),
-        ('is_day_trade',    'BOOLEAN NOT NULL DEFAULT false'),
-    ]:
-        conn.execute(text(
-            f"ALTER TABLE transactions ADD COLUMN IF NOT EXISTS {col} {definition};"
-        ))
+    for stmt in (
+        text("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS asset_id INTEGER NULL;"),
+        text("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS transaction_type VARCHAR(50) NULL;"),
+        text("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS unit_price NUMERIC(18,8) NULL;"),
+        text("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS total_cost NUMERIC(18,2) NULL;"),
+        text("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS broker VARCHAR(100) NULL;"),
+        text("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS is_day_trade BOOLEAN NOT NULL DEFAULT false;"),
+    ):
+        conn.execute(stmt)
 
-    for col in ('ticker', 'asset_type', 'operation', 'price'):
-        conn.execute(text(f"ALTER TABLE transactions DROP COLUMN IF EXISTS {col};"))
+    for stmt in (
+        text("ALTER TABLE transactions DROP COLUMN IF EXISTS ticker;"),
+        text("ALTER TABLE transactions DROP COLUMN IF EXISTS asset_type;"),
+        text("ALTER TABLE transactions DROP COLUMN IF EXISTS operation;"),
+        text("ALTER TABLE transactions DROP COLUMN IF EXISTS price;"),
+    ):
+        conn.execute(stmt)
 
     conn.execute(text("DROP TYPE IF EXISTS operationtype;"))

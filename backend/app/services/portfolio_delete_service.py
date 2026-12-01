@@ -2,7 +2,7 @@ import logging
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import column, delete, table, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -61,9 +61,10 @@ async def _delete_from_table_by_portfolio(db: AsyncSession, table_name: str, por
             table_name,
         )
         return
+    portfolio_id_col = column("portfolio_id")
+    target_table = table(table_name, portfolio_id_col)
     await db.execute(
-        text(f"DELETE FROM {table_name} WHERE portfolio_id = :portfolio_id"),
-        {"portfolio_id": portfolio_id},
+        delete(target_table).where(portfolio_id_col == portfolio_id),
     )
 
 

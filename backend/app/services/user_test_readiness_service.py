@@ -13,7 +13,7 @@ from typing import Any
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import text
+from sqlalchemy import func, select, table as sa_table, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -89,7 +89,9 @@ async def _table_names(session: AsyncSession) -> set[str]:
 async def _count_table(session: AsyncSession, table_name: str) -> int:
     if not table_name.replace("_", "").isalnum():
         raise ValueError(f"unsafe table name: {table_name!r}")
-    result = await session.execute(text(f'SELECT COUNT(*) FROM "{table_name}"'))
+    result = await session.execute(
+        select(func.count()).select_from(sa_table(table_name))
+    )
     return int(result.scalar_one())
 
 

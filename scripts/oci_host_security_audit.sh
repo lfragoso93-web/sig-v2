@@ -1,0 +1,265 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+# SGI v2 — OCI Production Host Security Audit (Read-Only, 100% Free)
+# Executa auditoria contínua de segurança do host OCI (portas, UFW, patches,
+# permissões de arquivos sensíveis, Docker daemon, disco e Lynis).
+# Não imprime segredos, tokens ou conteúdo do .env.
+
+REPORT_DIR=""
+SKIP_LYNIS="false"
+APP_DIR_OVERRIDE="${SGI_APP_DIR:-}"
+ENV_ALERT_FILE="/etc/sgi-security-audit.env"
+
+usage() {
+  cat <<'EOF'
+Uso: bash scripts/oci_host_security_audit.sh [--report-dir DIR] [--app-dir DIR] [--skip-lynis]
+
+Opções:
+  --report-dir DIR  Diretório para gravar o relatório (padrão: /var/log/sgi-security-audit se root, senão /tmp/sgi-security-audit).
+  --app-dir DIR     Diretório da aplicação (padrão: SGI_APP_DIR, /opt/sig-v2 ou /opt/sgi-v2).
+  --skip-lynis      Pula a etapa do Lynis (útil para checagem rápida).
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --report-dir)
+      shift
+      [ "$#" -gt 0 ] || { echo "[oci-host-audit] ERRO: --report-dir requer um caminho." >&2; exit 2; }
+      REPORT_DIR="$1"
+      ;;
+    --app-dir)
+      shift
+      [ "$#" -gt 0 ] || { echo "[oci-host-audit] ERRO: --app-dir requer um caminho." >&2; exit 2; }
+      APP_DIR_OVERRIDE="$1"
+      ;;
+    --skip-lynis) SKIP_LYNIS="true" ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "[oci-host-audit] ERRO: argumento desconhecido: $1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+if [ -z "${REPORT_DIR}" ]; then
+  if [ "$(id -u)" -eq 0 ]; then
+    REPORT_DIR="/var/log/sgi-security-audit"
+  else
+    REPORT_DIR="/tmp/sgi-security-audit"
+  fi
+fi
+
+if [ -n "${APP_DIR_OVERRIDE}" ] && [ -d "${APP_DIR_OVERRIDE}" ]; then
+  APP_DIR="$(realpath -e -- "${APP_DIR_OVERRIDE}")"
+elif [ -d "/opt/sig-v2" ]; then
+  APP_DIR="$(realpath -e -- "/opt/sig-v2")"
+elif [ -d "/opt/sgi-v2" ]; then
+  APP_DIR="$(realpath -e -- "/opt/sgi-v2")"
+else
+  APP_DIR=""
+fi
+
+mkdir -p "${REPORT_DIR}"
+TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+REPORT_FILE="${REPORT_DIR}/audit-${TIMESTAMP}.log"
+
+FAIL_COUNT=0
+WARN_COUNT=0
+FAILED_CHECKS=()
+WARN_CHECKS=()
+
+record() {
+  printf '%s\n' "$1" | tee -a "${REPORT_FILE}"
+}
+
+ok() {
+  record "[OK] $1"
+}
+
+warn() {
+  WARN_COUNT=$((WARN_COUNT + 1))
+  WARN_CHECKS+=("$1")
+  record "[WARN] $1"
+}
+
+fail_check() {
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILED_CHECKS+=("$1")
+  record "[FAIL] $1"
+}
+
+record "=========================================================="
+record "SGI v2 OCI Host Security Audit — ${TIMESTAMP}"
+record "Host: $(hostname) | Kernel: $(uname -r) | Arch: $(uname -m)"
+record "=========================================================="
+
+# 1. Portas TCP públicas proibidas no host (80, 443, 8000, 5432, 6379)
+if command -v ss >/dev/null 2>&1; then
+  EXPOSED="$(ss -ltnH | awk '{print $4}' | grep -E ':(80|443|8000|5432|6379)$' || true)"
+  if [ -n "${EXPOSED}" ]; then
+    fail_check "Portas de aplicação/dados expostas no host: $(printf '%s' "${EXPOSED}" | tr '\n' ' ')"
+  else
+    ok "Nenhuma porta pública 80/443/8000/5432/6379 escutando no host"
+  fi
+else
+  warn "Comando 'ss' indisponível para inspecionar sockets TCP"
+fi
+
+# 2. Firewall UFW
+if command -v ufw >/dev/null 2>&1; then
+  UFW_OUT="$(ufw status verbose 2>/dev/null || true)"
+  if printf '%s' "${UFW_OUT}" | grep -q "Status: active" && printf '%s' "${UFW_OUT}" | grep -q "Default: deny (incoming)"; then
+    ok "UFW ativo com política default deny (incoming)"
+  else
+    fail_check "UFW inativo ou sem default deny (incoming)"
+  fi
+else
+  warn "UFW não encontrado"
+fi
+
+# 3. Atualizações de segurança pendentes e unattended-upgrades
+if [ -f /etc/apt/apt.conf.d/20auto-upgrades ] && grep -q 'Unattended-Upgrade "1"' /etc/apt/apt.conf.d/20auto-upgrades; then
+  ok "unattended-upgrades configurado"
+else
+  warn "unattended-upgrades não configurado em /etc/apt/apt.conf.d/20auto-upgrades"
+fi
+
+if command -v apt-get >/dev/null 2>&1; then
+  SEC_PENDING="$(apt-get -s upgrade 2>/dev/null | grep -i '^Inst ' | grep -ci 'security' || true)"
+  if [ "${SEC_PENDING}" -gt 0 ]; then
+    warn "Pacotes de segurança pendentes no APT: ${SEC_PENDING}"
+  else
+    ok "Nenhum pacote de segurança pendente no APT"
+  fi
+fi
+
+# 4. Docker daemon hardening (/etc/docker/daemon.json)
+if [ -f /etc/docker/daemon.json ]; then
+  DOCKER_CHECK="$(python3 - <<'PY'
+import json
+from pathlib import Path
+try:
+    d = json.loads(Path("/etc/docker/daemon.json").read_text(encoding="utf-8"))
+except Exception:
+    print("INVALID_JSON")
+    raise SystemExit(0)
+missing = []
+if d.get("live-restore") is not True:
+    missing.append("live-restore")
+if d.get("no-new-privileges") is not True:
+    missing.append("no-new-privileges")
+log_opts = d.get("log-opts") or {}
+if not log_opts.get("max-size") or not log_opts.get("max-file"):
+    missing.append("log-rotation")
+print("OK" if not missing else "MISSING:" + ",".join(missing))
+PY
+)"
+  if [ "${DOCKER_CHECK}" = "OK" ]; then
+    ok "/etc/docker/daemon.json endurecido (live-restore, no-new-privileges, log-rotation)"
+  else
+    warn "/etc/docker/daemon.json incompleto (${DOCKER_CHECK})"
+  fi
+else
+  warn "/etc/docker/daemon.json ausente"
+fi
+
+# 5. Permissões dos arquivos sensíveis da aplicação
+check_perm() {
+  local target="$1"
+  local expected="$2"
+  if [ -e "${target}" ]; then
+    if [ -L "${target}" ]; then
+      fail_check "Symlink inesperado em caminho sensível: ${target}"
+      return
+    fi
+    local actual
+    actual="$(stat -c '%a' "${target}")"
+    if [ "${actual}" = "${expected}" ]; then
+      ok "Permissão ${actual} verificada em ${target}"
+    else
+      fail_check "Permissão insegura em ${target}: atual=${actual}, esperado=${expected}"
+    fi
+  fi
+}
+
+if [ -n "${APP_DIR}" ]; then
+  check_perm "${APP_DIR}/.env" "600"
+  check_perm "${APP_DIR}/.cloudflared" "700"
+  check_perm "${APP_DIR}/.cloudflared/tunnel-token" "400"
+  check_perm "${APP_DIR}/artifacts/oci-predeploy-backups" "700"
+  check_perm "${APP_DIR}/artifacts/real-data-certification" "700"
+else
+  warn "Diretório da aplicação (/opt/sig-v2 ou /opt/sgi-v2) não encontrado"
+fi
+
+# 6. Uso de disco raiz
+ROOT_PCT="$(df -P / | awk 'NR == 2 { gsub("%", "", $5); print $5 }')"
+if [ "${ROOT_PCT}" -ge 85 ]; then
+  fail_check "Disco raiz em ${ROOT_PCT}% (>= 85%)"
+elif [ "${ROOT_PCT}" -ge 75 ]; then
+  warn "Disco raiz em ${ROOT_PCT}% (>= 75%)"
+else
+  ok "Disco raiz com folga (${ROOT_PCT}% utilizado)"
+fi
+
+# 7. Lynis (auditoria gratuita de hardening Linux)
+LYNIS_INDEX="N/A"
+if [ "${SKIP_LYNIS}" = "false" ]; then
+  if command -v lynis >/dev/null 2>&1; then
+    LYNIS_TMP="$(mktemp)"
+    trap 'rm -f -- "${LYNIS_TMP}"' EXIT
+    lynis audit system --quick --no-colors > "${LYNIS_TMP}" 2>&1 || true
+    LYNIS_INDEX="$(grep -E 'Hardening index' "${LYNIS_TMP}" | head -n 1 | sed -E 's/.*Hardening index[[:space:]]*:[[:space:]]*([0-9]+).*/\1/' || echo "N/A")"
+    LYNIS_WARNS="$(grep -cE '^\s*!' "${LYNIS_TMP}" || true)"
+    ok "Lynis concluído — Hardening Index: ${LYNIS_INDEX} | Warnings detectados: ${LYNIS_WARNS}"
+    {
+      echo "--- Resumo Lynis (Warnings / Suggestions) ---"
+      grep -E 'Hardening index|Warnings|Suggestions|^\s*!' "${LYNIS_TMP}" | head -n 40 || true
+    } >> "${REPORT_FILE}"
+  else
+    warn "Lynis não instalado (execute oci_host_hardening.sh --apply)"
+  fi
+fi
+
+# 8. Rotação de relatórios (mantém últimos 8)
+ls -1t "${REPORT_DIR}"/audit-*.log 2>/dev/null | tail -n +9 | xargs -r rm -f --
+
+STATUS="OK"
+if [ "${FAIL_COUNT}" -gt 0 ]; then
+  STATUS="FAIL"
+elif [ "${WARN_COUNT}" -gt 0 ]; then
+  STATUS="WARN"
+fi
+
+record "=========================================================="
+record "Resultado: ${STATUS} | Fails: ${FAIL_COUNT} | Warns: ${WARN_COUNT} | Lynis: ${LYNIS_INDEX}"
+record "Relatório salvo em: ${REPORT_FILE}"
+record "=========================================================="
+
+# 9. Notificação opcional por webhook (sem segredos) caso FAIL ou WARN
+if [ "${STATUS}" != "OK" ] && [ -f "${ENV_ALERT_FILE}" ] && [ ! -L "${ENV_ALERT_FILE}" ]; then
+  ENV_PERM="$(stat -c '%a' "${ENV_ALERT_FILE}")"
+  if [ "${ENV_PERM}" = "600" ]; then
+    # shellcheck disable=SC1090
+    . "${ENV_ALERT_FILE}"
+    if [ -n "${SGI_AUDIT_WEBHOOK_URL:-}" ] && command -v curl >/dev/null 2>&1; then
+      PAYLOAD="$(python3 - "${STATUS}" "${FAIL_COUNT}" "${WARN_COUNT}" "${LYNIS_INDEX}" "$(hostname)" "${FAILED_CHECKS[*]:-none}" <<'PY'
+import json
+import sys
+status, fails, warns, lynis_idx, host, failed_list = sys.argv[1:7]
+msg = (
+    f"[SGI OCI Security Audit] status={status} host={host} "
+    f"fails={fails} warns={warns} lynis={lynis_idx} failed={failed_list}"
+)
+print(json.dumps({"content": msg, "text": msg}))
+PY
+)"
+      curl -fsS -m 10 -H "Content-Type: application/json" -d "${PAYLOAD}" "${SGI_AUDIT_WEBHOOK_URL}" >/dev/null || true
+    fi
+  fi
+fi
+
+if [ "${FAIL_COUNT}" -gt 0 ]; then
+  exit 1
+fi

@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 022
+
+# SGI v2 — OCI Production Host Hardening (Phase 2)
+# Escopo:
+#   - Atualizações automáticas de segurança do Ubuntu (unattended-upgrades, sem reboot automático)
+#   - Hardening do daemon Docker (/etc/docker/daemon.json: live-restore, no-new-privileges, rotação de logs)
+#   - Permissões restritivas em arquivos sensíveis da aplicação (.env, .cloudflared, backups/certificação)
+#   - Instalação do Lynis + timer semanal systemd (sgi-host-security-audit.timer)
+#
+# FORA DE ESCOPO (intencionalmente intocado nesta fase):
+#   - Qualquer alteração de SSH (sshd_config, portas SSH, authorized_keys, sshguard/fail2ban, regras SSH no UFW)
+#   - Recriação/remoção de containers ou volumes Docker (postgres_data nunca é tocado)
+
+MODE="dry-run"
+RELOAD_DOCKER="false"
+APP_DIR_OVERRIDE=""
+
+usage() {
+  cat <<'EOF'
+Uso: sudo bash scripts/oci_host_hardening.sh [--dry-run | --apply] [--reload-docker] [--app-dir /opt/sgi-v2]
+
+Opções:
+  --dry-run         Apenas exibe as ações planejadas sem modificar o host (padrão).
+  --apply           Aplica o hardening no host OCI (requer root/sudo).
+  --reload-docker   Executa `systemctl reload docker` após atualizar /etc/docker/daemon.json (apenas com --apply).
+  --app-dir PATH    Sobrescreve o diretório da aplicação (padrão: detecta /opt/sig-v2 ou /opt/sgi-v2).
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dry-run) MODE="dry-run" ;;
+    --apply) MODE="apply" ;;
+    --reload-docker) RELOAD_DOCKER="true" ;;
+    --app-dir)
+      shift
+      [ "$#" -gt 0 ] || { echo "[oci-host-hardening] ERRO: --app-dir requer um caminho." >&2; exit 2; }
+      APP_DIR_OVERRIDE="$1"
+      ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "[oci-host-hardening] ERRO: argumento desconhecido: $1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+log() {
+  printf '[oci-host-hardening] %s\n' "$1"
+}
+
+fail() {
+  printf '[oci-host-hardening] ERRO: %s\n' "$1" >&2
+  exit 1
+}
+
+resolve_app_dir() {
+  if [ -n "${APP_DIR_OVERRIDE}" ]; then
+    [ -d "${APP_DIR_OVERRIDE}" ] || fail "diretório informado não existe: ${APP_DIR_OVERRIDE}"
+    realpath -e -- "${APP_DIR_OVERRIDE}"
+  elif [ -d "/opt/sig-v2" ]; then
+    realpath -e -- "/opt/sig-v2"
+  elif [ -d "/opt/sgi-v2" ]; then
+    realpath -e -- "/opt/sgi-v2"
+  else
+    fail "diretório da aplicação não encontrado em /opt/sig-v2 ou /opt/sgi-v2 (use --app-dir)"
+  fi
+}
+
+APP_DIR="$(resolve_app_dir)"
+AUDIT_SCRIPT="${APP_DIR}/scripts/oci_host_security_audit.sh"
+[ -f "${AUDIT_SCRIPT}" ] || fail "script de auditoria não encontrado em ${AUDIT_SCRIPT}"
+
+log "Modo: ${MODE}"
+log "Diretório da aplicação: ${APP_DIR}"
+log "Nota: configurações de SSH permanecem intocadas nesta fase."
+
+if [ "${MODE}" = "apply" ] && [ "$(id -u)" -ne 0 ]; then
+  fail "--apply requer execução como root (use sudo)"
+fi
+
+# 1. Pacotes de segurança e auditoria (unattended-upgrades + lynis)
+if [ "${MODE}" = "dry-run" ]; then
+  log "[dry-run] Instalaria pacotes: unattended-upgrades apt-listchanges lynis"
+  log "[dry-run] Escreveria /etc/apt/apt.conf.d/20auto-upgrades e /etc/apt/apt.conf.d/51sgi-unattended-upgrades (Automatic-Reboot=false)"
+else
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y --no-install-recommends unattended-upgrades apt-listchanges lynis
+
+  cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Download-Upgradeable-Packages "1";
+APT::Periodic::AutocleanInterval "7";
+APT::Periodic::Unattended-Upgrade "1";
+EOF
+
+  cat > /etc/apt/apt.conf.d/51sgi-unattended-upgrades <<'EOF'
+Unattended-Upgrade::Allowed-Origins {
+    "${distro_id}:${distro_codename}-security";
+    "${distro_id}ESMApps:${distro_codename}-apps-security";
+    "${distro_id}ESM:${distro_codename}-infra-security";
+};
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+Unattended-Upgrade::Automatic-Reboot "false";
+EOF
+  chmod 0644 /etc/apt/apt.conf.d/20auto-upgrades /etc/apt/apt.conf.d/51sgi-unattended-upgrades
+  systemctl enable --now unattended-upgrades
+  log "OK: unattended-upgrades configurado (apenas patches de segurança, sem reboot automático)"
+fi
+
+# 2. Hardening do daemon Docker (/etc/docker/daemon.json)
+DAEMON_JSON="/etc/docker/daemon.json"
+if [ "${MODE}" = "dry-run" ]; then
+  log "[dry-run] Mesclaria ${DAEMON_JSON} com: live-restore=true, no-new-privileges=true, log-driver=json-file (max-size=10m, max-file=3)"
+else
+  mkdir -p /etc/docker
+  if [ -f "${DAEMON_JSON}" ]; then
+    cp -a "${DAEMON_JSON}" "${DAEMON_JSON}.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+  fi
+  python3 - "${DAEMON_JSON}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+data = {}
+if path.exists():
+    raw = path.read_text(encoding="utf-8").strip()
+    if raw:
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise SystemExit("daemon.json precisa ser um objeto JSON")
+
+data["live-restore"] = True
+data["no-new-privileges"] = True
+data["log-driver"] = "json-file"
+log_opts = data.get("log-opts")
+if not isinstance(log_opts, dict):
+    log_opts = {}
+log_opts.setdefault("max-size", "10m")
+log_opts.setdefault("max-file", "3")
+data["log-opts"] = log_opts
+
+tmp = path.with_suffix(".json.tmp")
+tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+tmp.chmod(0o644)
+tmp.replace(path)
+PY
+  log "OK: ${DAEMON_JSON} atualizado e validado"
+  if [ "${RELOAD_DOCKER}" = "true" ]; then
+    systemctl reload docker
+    log "OK: systemctl reload docker executado (live-restore preserva containers em execução)"
+  else
+    log "AVISO: execute 'sudo systemctl reload docker' em janela controlada para ativar as novas opções do daemon."
+  fi
+fi
+
+# 3. Permissões restritivas nos caminhos sensíveis da aplicação
+apply_perm() {
+  local target="$1"
+  local perm="$2"
+  local kind="$3"
+  if [ -L "${target}" ]; then
+    fail "caminho sensível é symlink inesperado: ${target}"
+  fi
+  if [ "${kind}" = "file" ] && [ -f "${target}" ]; then
+    if [ "${MODE}" = "dry-run" ]; then
+      log "[dry-run] chmod ${perm} ${target}"
+    else
+      chmod "${perm}" "${target}"
+      log "OK: chmod ${perm} ${target}"
+    fi
+  elif [ "${kind}" = "dir" ] && [ -d "${target}" ]; then
+    if [ "${MODE}" = "dry-run" ]; then
+      log "[dry-run] chmod ${perm} ${target}"
+    else
+      chmod "${perm}" "${target}"
+      log "OK: chmod ${perm} ${target}"
+    fi
+  fi
+}
+
+apply_perm "${APP_DIR}/.env" "600" "file"
+apply_perm "${APP_DIR}/.cloudflared" "700" "dir"
+apply_perm "${APP_DIR}/.cloudflared/tunnel-token" "400" "file"
+apply_perm "${APP_DIR}/artifacts/oci-predeploy-backups" "700" "dir"
+apply_perm "${APP_DIR}/artifacts/real-data-certification" "700" "dir"
+
+# 4. Systemd service + timer semanal de auditoria gratuita (Lynis + baseline contínuo)
+SERVICE_PATH="/etc/systemd/system/sgi-host-security-audit.service"
+TIMER_PATH="/etc/systemd/system/sgi-host-security-audit.timer"
+LOG_DIR="/var/log/sgi-security-audit"
+
+if [ "${MODE}" = "dry-run" ]; then
+  log "[dry-run] Criaria ${LOG_DIR} (0750), ${SERVICE_PATH} e ${TIMER_PATH} (segunda-feira 07:00 UTC / 04:00 BRT)"
+else
+  install -d -o root -g adm -m 0750 "${LOG_DIR}"
+
+  cat > "${SERVICE_PATH}" <<EOF
+[Unit]
+Description=SGI v2 Weekly OCI Host Security Audit (Baseline + Lynis)
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=256M
+Environment=SGI_APP_DIR=${APP_DIR}
+ExecStart=/usr/bin/env bash ${AUDIT_SCRIPT} --report-dir ${LOG_DIR}
+EOF
+
+  cat > "${TIMER_PATH}" <<'EOF'
+[Unit]
+Description=Run SGI v2 Weekly OCI Host Security Audit every Monday
+
+[Timer]
+OnCalendar=Mon *-*-* 07:00:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+  chmod 0644 "${SERVICE_PATH}" "${TIMER_PATH}"
+  systemctl daemon-reload
+  systemctl enable --now sgi-host-security-audit.timer
+  log "OK: timer semanal sgi-host-security-audit.timer habilitado"
+fi
+
+log "Concluído (${MODE})."

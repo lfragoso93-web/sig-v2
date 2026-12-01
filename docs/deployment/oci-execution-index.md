@@ -18,5 +18,7 @@ Não atualize a produção manualmente por SSH, `git pull`, Compose ou edição 
 - [`oci-operations-runbook.md`](oci-operations-runbook.md) — observação e resposta operacional segura.
 - [`../REAL_DATA_CERTIFICATION_RUNBOOK.md`](../REAL_DATA_CERTIFICATION_RUNBOOK.md) — identidade, `/ready` e exceções que exigem certificação completa.
 - [`oci-backup-restore-runbook.md`](oci-backup-restore-runbook.md) — política de backup automático e restauração controlada.
+- [`oci-host-hardening-runbook.md`](oci-host-hardening-runbook.md) — hardening do host OCI (Fase 2), auditoria semanal gratuita com Lynis e backup off-site criptografado.
+- [`oci-cloudflare-tunnel-runbook.md`](oci-cloudflare-tunnel-runbook.md) — Cloudflare Tunnel e baseline gratuito de WAF, TLS, Rate Limit, Cache Bypass e alertas.
 
 Os runbooks de provisionamento e laboratório descrevem procedimentos históricos ou de infraestrutura isolada; não são caminhos de release de produção.

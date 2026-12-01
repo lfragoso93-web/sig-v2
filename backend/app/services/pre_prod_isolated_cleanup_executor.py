@@ -12,7 +12,7 @@ import hashlib
 import re
 from typing import Any, Callable, Mapping
 
-from sqlalchemy import text
+from sqlalchemy import delete, func, select, table as sa_table, text
 from sqlalchemy.engine import Connection
 
 from app.services.pre_prod_isolated_cleanup_contract import (
@@ -125,8 +125,8 @@ def _expected_rows_by_table(
 
 
 def _scalar_count(connection: Connection, table_name: str) -> int:
-    quoted = _quote_identifier(table_name)
-    value = connection.execute(text(f"SELECT count(*) FROM {quoted}")).scalar_one()
+    _quote_identifier(table_name)
+    value = connection.execute(select(func.count()).select_from(sa_table(table_name))).scalar_one()
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         raise IsolatedCleanupExecutionError(
             f"database returned invalid row count for {table_name!r}"
@@ -183,8 +183,8 @@ def execute_isolated_cleanup(
                 )
 
         for table_name in plan.cleanup_order:
-            quoted = _quote_identifier(table_name)
-            delete_result = connection.execute(text(f"DELETE FROM {quoted}"))
+            _quote_identifier(table_name)
+            delete_result = connection.execute(delete(sa_table(table_name)))
             deleted_rows = delete_result.rowcount
             if not isinstance(deleted_rows, int) or deleted_rows < 0:
                 raise IsolatedCleanupExecutionError(
