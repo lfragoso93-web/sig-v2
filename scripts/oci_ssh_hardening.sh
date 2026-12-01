@@ -204,7 +204,7 @@ for required_setting in \
   "allowtcpforwarding no" \
   "allowagentforwarding no" \
   "allowusers ${ALLOW_USER}"; do
-  if ! printf '%s\n' "${EFFECTIVE_SSHD}" | grep -Fxq "${required_setting}"; then
+  if ! printf '%s\n' "${EFFECTIVE_SSHD}" | grep -Fixq "${required_setting}"; then
     rollback_dropin
     fail "precedência efetiva não confirmada em sshd -T para '${required_setting}'; alteração revertida automaticamente"
   fi

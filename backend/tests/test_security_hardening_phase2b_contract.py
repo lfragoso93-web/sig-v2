@@ -29,6 +29,7 @@ def test_oci_ssh_hardening_script_enforces_antilockout_and_preserves_port() -> N
     assert "AllowUsers ${ALLOW_USER}" in script
     assert "if ! sshd -t; then" in script
     assert "sshd -T -C" in script
+    assert 'grep -Fixq "${required_setting}"' in script
     assert "rollback_dropin" in script
     assert "systemctl reload ssh" in script
     assert "sshguard" in script
