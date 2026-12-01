@@ -74,6 +74,7 @@ jobs:
           subprocess.run(["sh", "-n", "scripts/oci_smoke_test.sh"], check=True)
           for host_script in (
               "scripts/oci_host_hardening.sh",
+              "scripts/oci_host_maintenance.sh",
               "scripts/oci_host_security_audit.sh",
               "scripts/oci_offsite_backup_sync.sh",
               "scripts/oci_offsite_backup_install_timer.sh",

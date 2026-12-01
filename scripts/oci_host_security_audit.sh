@@ -227,6 +227,12 @@ else
   warn "auditd inativo ou não instalado"
 fi
 
+if command -v systemctl >/dev/null 2>&1 && systemctl is-enabled --quiet sgi-host-maintenance.timer 2>/dev/null; then
+  ok "Timer quinzenal de manutenção (sgi-host-maintenance.timer) habilitado"
+else
+  warn "Timer quinzenal de manutenção (sgi-host-maintenance.timer) não habilitado"
+fi
+
 # 7. Uso de disco raiz
 ROOT_PCT="$(df -P / | awk 'NR == 2 { gsub("%", "", $5); print $5 }')"
 if [ "${ROOT_PCT}" -ge 85 ]; then
