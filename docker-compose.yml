@@ -2,7 +2,7 @@ services:
 
   # ── Banco de dados ──────────────────────────────────────
   db:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     command:
       - "postgres"
