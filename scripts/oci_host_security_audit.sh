@@ -309,7 +309,7 @@ PY
 
       if [ -n "${SGI_AUDIT_EMAIL_TO:-}" ] && command -v python3 >/dev/null 2>&1; then
         EMAIL_ERR=""
-        if EMAIL_ERR="$(python3 - "${APP_DIR}" "${REPORT_FILE}" "${STATUS}" "${FAIL_COUNT}" "${WARN_COUNT}" "${LYNIS_INDEX}" "$(hostname)" "${SGI_AUDIT_EMAIL_TO}" "${SGI_AUDIT_EMAIL_FROM:-}" <<'PY'
+        if EMAIL_ERR="$(python3 - "${APP_DIR}" "${REPORT_FILE}" "${STATUS}" "${FAIL_COUNT}" "${WARN_COUNT}" "${LYNIS_INDEX}" "$(hostname)" "${SGI_AUDIT_EMAIL_TO}" "${SGI_AUDIT_EMAIL_FROM:-}" 2>&1 <<'PY'
 from email.message import EmailMessage
 from pathlib import Path
 import smtplib
@@ -381,7 +381,7 @@ except Exception as exc:
     print(type(exc).__name__, file=sys.stderr)
     sys.exit(1)
 PY
-2>&1)"; then
+)"; then
           record "[INFO] Resumo da auditoria enviado por e-mail para ${SGI_AUDIT_EMAIL_TO}"
         else
           record "[WARN] Falha ao enviar resumo por e-mail (${EMAIL_ERR:-erro_desconhecido})"
