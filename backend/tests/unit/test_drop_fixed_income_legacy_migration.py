@@ -57,9 +57,8 @@ def test_upgrade_requires_empty_table_and_drops_table_and_enums() -> None:
     ):
         migration.upgrade()
 
-    assert str(bind.execute.call_args.args[0]) == (
-        'SELECT COUNT(*) FROM "fixed_income_investments"'
-    )
+    executed_sql = " ".join(str(bind.execute.call_args.args[0]).split())
+    assert executed_sql == "SELECT count(*) AS count_1 FROM fixed_income_investments"
     drop_table.assert_called_once_with("fixed_income_investments")
     assert [str(item.args[0]) for item in execute.call_args_list] == [
         'DROP TYPE IF EXISTS "fixedincometype"',

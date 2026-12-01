@@ -209,10 +209,16 @@ if [ "${SKIP_LYNIS}" = "false" ]; then
   if command -v lynis >/dev/null 2>&1; then
     LYNIS_TMP="$(mktemp)"
     trap 'rm -f -- "${LYNIS_TMP}"' EXIT
-    lynis audit system --quick --no-colors > "${LYNIS_TMP}" 2>&1 || true
-    LYNIS_INDEX="$(grep -E 'Hardening index' "${LYNIS_TMP}" | head -n 1 | sed -E 's/.*Hardening index[[:space:]]*:[[:space:]]*([0-9]+).*/\1/' || echo "N/A")"
+    LYNIS_RC=0
+    lynis audit system --quick --no-colors > "${LYNIS_TMP}" 2>&1 || LYNIS_RC=$?
+    LYNIS_INDEX="$(grep -E 'Hardening index' "${LYNIS_TMP}" | head -n 1 | sed -E 's/.*Hardening index[[:space:]]*:[[:space:]]*([0-9]+).*/\1/' || true)"
     LYNIS_WARNS="$(grep -cE '^\s*!' "${LYNIS_TMP}" || true)"
-    ok "Lynis concluído — Hardening Index: ${LYNIS_INDEX} | Warnings detectados: ${LYNIS_WARNS}"
+    if [ "${LYNIS_RC}" -ne 0 ] || [ -z "${LYNIS_INDEX}" ] || ! [[ "${LYNIS_INDEX}" =~ ^[0-9]+$ ]]; then
+      LYNIS_INDEX="${LYNIS_INDEX:-N/A}"
+      fail_check "Lynis falhou ou não gerou Hardening Index válido (exit=${LYNIS_RC}, index=${LYNIS_INDEX})"
+    else
+      ok "Lynis concluído — Hardening Index: ${LYNIS_INDEX} | Warnings detectados: ${LYNIS_WARNS}"
+    fi
     {
       echo "--- Resumo Lynis (Warnings / Suggestions) ---"
       grep -E 'Hardening index|Warnings|Suggestions|^\s*!' "${LYNIS_TMP}" | head -n 40 || true
