@@ -81,7 +81,7 @@ fi
 
 # 1. Pacotes de segurança e auditoria (unattended-upgrades + lynis + ferramentas leves Lynis)
 if [ "${MODE}" = "dry-run" ]; then
-  log "[dry-run] Instalaria pacotes: unattended-upgrades apt-listchanges lynis libpam-tmpdir debsums apt-show-versions auditd"
+  log "[dry-run] Instalaria pacotes: unattended-upgrades apt-listchanges lynis libpam-tmpdir libpam-pwquality debsums apt-show-versions auditd acct"
   log "[dry-run] Escreveria /etc/apt/apt.conf.d/20auto-upgrades e /etc/apt/apt.conf.d/51sgi-unattended-upgrades (Automatic-Reboot=false)"
 else
   export DEBIAN_FRONTEND=noninteractive
@@ -91,9 +91,11 @@ else
     apt-listchanges \
     lynis \
     libpam-tmpdir \
+    libpam-pwquality \
     debsums \
     apt-show-versions \
-    auditd
+    auditd \
+    acct
 
   # Remove configurações residuais de pacotes já desinstalados (Lynis PKGS-7346)
   RESIDUAL_PKGS="$(dpkg --list | awk '/^rc/ {print $2}' || true)"
@@ -103,6 +105,7 @@ else
     log "OK: pacotes residuais (estado rc) purgados"
   fi
   systemctl enable --now auditd || true
+  systemctl enable --now acct || true
 
   cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
@@ -255,7 +258,7 @@ MODPROBE_FILE="/etc/modprobe.d/99-sgi-blacklist.conf"
 if [ "${MODE}" = "dry-run" ]; then
   log "[dry-run] Escreveria ${SYSCTL_FILE} (hardening de kernel/rede compatível com Docker, sem alterar ip_forward)"
   log "[dry-run] Escreveria ${LIMITS_FILE} (desabilita core dumps), ${MODPROBE_FILE} (blacklist dccp/sctp/rds/tipc/usb-storage)"
-  log "[dry-run] Configuraria banners legais em /etc/issue e /etc/issue.net e endureceria /etc/login.defs (UMASK 027, PASS_MIN/MAX_DAYS, SHA_CRYPT rounds)"
+  log "[dry-run] Configuraria banners legais em /etc/issue e /etc/issue.net, regras baseline em /etc/audit/rules.d/99-sgi-baseline.rules, permissões restritivas em /etc/cron* e endureceria /etc/login.defs (UMASK 027, PASS_MIN/MAX_DAYS, SHA_CRYPT rounds)"
 else
   cat > "${SYSCTL_FILE}" <<'EOF'
 # Managed by SGI v2 scripts/oci_host_hardening.sh (Lynis KRNL-6000)
@@ -300,10 +303,35 @@ install usb-storage /bin/true
 EOF
   chmod 0644 "${MODPROBE_FILE}"
 
-  BANNER_TEXT="Authorized access only. All activity on this SGI production host may be monitored and audited."
+  BANNER_TEXT="WARNING: Authorized access only. Unauthorized access or misuse is strictly prohibited and subject to legal and criminal prosecution. All activity on this SGI production host is monitored and recorded; disconnect immediately if you are not an authorized user."
   printf '%s\n' "${BANNER_TEXT}" > /etc/issue
   printf '%s\n' "${BANNER_TEXT}" > /etc/issue.net
   chmod 0644 /etc/issue /etc/issue.net
+
+  AUDIT_RULES_FILE="/etc/audit/rules.d/99-sgi-baseline.rules"
+  if [ -d /etc/audit/rules.d ]; then
+    cat > "${AUDIT_RULES_FILE}" <<'EOF'
+# Managed by SGI v2 scripts/oci_host_hardening.sh (Lynis ACCT-9630)
+-w /etc/passwd -p wa -k identity
+-w /etc/group -p wa -k identity
+-w /etc/shadow -p wa -k identity
+-w /etc/gshadow -p wa -k identity
+-w /etc/sudoers -p wa -k privilege
+-w /etc/sudoers.d -p wa -k privilege
+-w /etc/docker/daemon.json -p wa -k docker-config
+-w /etc/sysctl.d -p wa -k kernel-config
+EOF
+    chmod 0640 "${AUDIT_RULES_FILE}"
+    if command -v augenrules >/dev/null 2>&1; then
+      augenrules --load >/dev/null 2>&1 || true
+    fi
+    systemctl restart auditd >/dev/null 2>&1 || systemctl reload auditd >/dev/null 2>&1 || true
+  fi
+
+  [ -f /etc/crontab ] && chmod 0600 /etc/crontab || true
+  for cron_dir in /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly /etc/cron.d; do
+    [ -d "${cron_dir}" ] && chmod 0700 "${cron_dir}" || true
+  done
 
   python3 - <<'PY'
 import re

@@ -24,8 +24,8 @@ O que o script faz (idempotente):
   - `"no-new-privileges": true`
   - `"log-driver": "json-file"` com `"max-size": "10m"` e `"max-file": "3"` (previne disco cheio por logs).
 - Garante permissões restritivas: `.env` (`600`), `.cloudflared` (`700`), `.cloudflared/tunnel-token` (`400`) e pastas de backup/certificação (`700`).
-- Instala **`lynis`**, **`libpam-tmpdir`**, **`debsums`**, **`apt-show-versions`** e **`auditd`**, purga pacotes residuais (`rc`) e habilita o timer semanal **`sgi-host-security-audit.timer`** (segundas-feiras às 07:00 UTC / 04:00 BRT, com `Nice=15` e `MemoryMax=256M`).
-- Aplica hardening adicional do Lynis compatível com Docker: `/etc/sysctl.d/99-sgi-hardening.conf` (rede/kernel sem alterar `ip_forward`), bloqueio de core dumps (`/etc/security/limits.d/99-sgi-coredump.conf`), blacklist de protocolos legados/USB (`/etc/modprobe.d/99-sgi-blacklist.conf`), banners legais (`/etc/issue` e `/etc/issue.net`) e padrões restritos em `/etc/login.defs` (`UMASK 027`, `PASS_MIN_DAYS 1`, `PASS_MAX_DAYS 365`, `SHA_CRYPT_*_ROUNDS`).
+- Instala **`lynis`**, **`libpam-tmpdir`**, **`libpam-pwquality`**, **`debsums`**, **`apt-show-versions`**, **`auditd`** e **`acct`**, purga pacotes residuais (`rc`) e habilita o timer semanal **`sgi-host-security-audit.timer`** (segundas-feiras às 07:00 UTC / 04:00 BRT, com `Nice=15` e `MemoryMax=256M`).
+- Aplica hardening adicional do Lynis compatível com Docker: `/etc/sysctl.d/99-sgi-hardening.conf` (rede/kernel sem alterar `ip_forward`), bloqueio de core dumps (`/etc/security/limits.d/99-sgi-coredump.conf`), blacklist de protocolos legados/USB (`/etc/modprobe.d/99-sgi-blacklist.conf`), regras baseline do `auditd` (`/etc/audit/rules.d/99-sgi-baseline.rules` monitorando identidade, `sudoers`, `daemon.json` e `sysctl.d`), permissões restritivas em `/etc/crontab` e `/etc/cron.*`, banners legais (`/etc/issue` e `/etc/issue.net`) e padrões restritos em `/etc/login.defs` (`UMASK 027`, `PASS_MIN_DAYS 1`, `PASS_MAX_DAYS 365`, `SHA_CRYPT_*_ROUNDS`).
 
 Para ativar imediatamente as novas opções do Docker daemon sem parar containers (graças ao `live-restore: true`), execute em janela controlada:
 

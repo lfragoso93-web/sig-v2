@@ -28,6 +28,9 @@ def test_oci_host_hardening_script_is_safe_idempotent_and_preserves_ssh() -> Non
     assert "/etc/security/limits.d/99-sgi-coredump.conf" in script
     assert "/etc/modprobe.d/99-sgi-blacklist.conf" in script
     assert "auditd" in script
+    assert "/etc/audit/rules.d/99-sgi-baseline.rules" in script
+    assert "libpam-pwquality" in script
+    assert "acct" in script
 
     # SSH e volumes destrutivos permanecem estritamente fora de escopo nesta fase
     assert "/etc/ssh/sshd_config" not in script
