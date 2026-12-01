@@ -54,6 +54,16 @@ def test_oci_compose_enforces_runtime_container_hardening() -> None:
     assert any(entry.startswith("/var/cache/nginx:") for entry in frontend["tmpfs"])
     assert any(entry.startswith("/run:") for entry in frontend["tmpfs"])
 
+    base_compose = _load_yaml("docker-compose.yml")
+    assert base_compose["services"]["frontend"]["sysctls"]["net.ipv4.ip_unprivileged_port_start"] == 80
+
+    frontend_dockerfile_instructions = "\n".join(
+        line
+        for line in (ROOT / "frontend" / "Dockerfile").read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    assert "setcap" not in frontend_dockerfile_instructions
+
     cloudflared = services["cloudflared"]
     assert not cloudflared["image"].endswith(":latest")
 

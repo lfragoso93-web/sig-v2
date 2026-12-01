@@ -470,7 +470,7 @@ jobs:
 
       - name: Smoke test hardened frontend container runtime
         run: |
-          CONTAINER_ID=$(docker run -d --rm \
+          CONTAINER_ID=$(docker run -d \
             --add-host backend:127.0.0.1 \
             --read-only \
             --cap-drop ALL \
@@ -481,9 +481,13 @@ jobs:
             --tmpfs /tmp:rw,noexec,nosuid,size=16m \
             -p 127.0.0.1:18080:80 \
             sig-v2-frontend:ci-${{ github.sha }})
-          trap 'docker stop "$CONTAINER_ID" >/dev/null 2>&1 || true' EXIT
+          trap 'docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true' EXIT
           sleep 2
-          HEADERS=$(curl -fsSI http://127.0.0.1:18080/)
+          if ! HEADERS=$(curl -fsSI http://127.0.0.1:18080/); then
+            echo "Hardened frontend container failed to respond; logs:"
+            docker logs "$CONTAINER_ID" || true
+            exit 1
+          fi
           echo "$HEADERS" | grep -iq 'Content-Security-Policy:'
           echo "$HEADERS" | grep -iq 'Strict-Transport-Security:'
           echo "$HEADERS" | grep -iq 'X-Frame-Options: DENY'
