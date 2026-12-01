@@ -44,6 +44,8 @@ def test_oci_host_security_audit_script_is_readonly_and_covers_host_controls() -
     assert "lynis audit system --quick --no-colors" in script
     assert "LYNIS_RC=$?" in script
     assert "fail_check \"Lynis falhou" in script
+    assert 'elif [ "${LYNIS_WARNS}" -gt 0 ]; then' in script
+    assert 'warn "Lynis concluído com alertas' in script
     assert 'if [ "${ENV_PERM}" = "600" ]' in script
     assert "tail -n +9 | xargs -r rm -f --" in script
 

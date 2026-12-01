@@ -216,6 +216,8 @@ if [ "${SKIP_LYNIS}" = "false" ]; then
     if [ "${LYNIS_RC}" -ne 0 ] || [ -z "${LYNIS_INDEX}" ] || ! [[ "${LYNIS_INDEX}" =~ ^[0-9]+$ ]]; then
       LYNIS_INDEX="${LYNIS_INDEX:-N/A}"
       fail_check "Lynis falhou ou não gerou Hardening Index válido (exit=${LYNIS_RC}, index=${LYNIS_INDEX})"
+    elif [ "${LYNIS_WARNS}" -gt 0 ]; then
+      warn "Lynis concluído com alertas — Hardening Index: ${LYNIS_INDEX} | Warnings detectados: ${LYNIS_WARNS}"
     else
       ok "Lynis concluído — Hardening Index: ${LYNIS_INDEX} | Warnings detectados: ${LYNIS_WARNS}"
     fi
