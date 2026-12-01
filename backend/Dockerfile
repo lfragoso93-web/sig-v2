@@ -25,8 +25,8 @@ FROM python:3.12-slim AS runtime
 WORKDIR /app
 
 # Atualiza todos os pacotes do SO para garantir patches de seguranca
-# (inclui libssh2-1t64 >= 1.11.1-1+deb13u1 que corrige CVE-2026-55200 e CVE-2026-7598)
-ARG SECURITY_REFRESH=2026-11-24
+# (inclui libzstd1 >= 1.5.7+dfsg-1+deb13u1 e shadow >= 1:4.17.4-2+deb13u1)
+ARG SECURITY_REFRESH=2026-11-30
 RUN echo "security-refresh=${SECURITY_REFRESH}" \
     && apt-get update \
     && apt-get upgrade -y \
