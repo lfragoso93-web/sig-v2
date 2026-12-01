@@ -43,6 +43,11 @@ def test_oci_compose_enforces_runtime_container_hardening() -> None:
         assert svc["read_only"] is True
         assert "ALL" in svc["cap_drop"]
 
+    redis = services["redis"]
+    assert redis["user"] == "redis"
+    assert '--save ""' in redis["command"]
+    assert any(entry.startswith("/data:") for entry in redis["tmpfs"])
+
     backend = services["backend"]
     assert set(backend["cap_add"]) == {"CHOWN", "FOWNER", "DAC_OVERRIDE"}
     assert backend["environment"]["PYTHONDONTWRITEBYTECODE"] == "1"
@@ -63,6 +68,7 @@ def test_oci_compose_enforces_runtime_container_hardening() -> None:
         if not line.lstrip().startswith("#")
     )
     assert "setcap" not in frontend_dockerfile_instructions
+    assert "connect-src 'self' ${scheme}://${host};" in frontend_dockerfile_instructions
 
     cloudflared = services["cloudflared"]
     assert not cloudflared["image"].endswith(":latest")

@@ -5,12 +5,15 @@ services:
     pids_limit: 128
 
   redis:
+    user: redis
+    command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru --save "" --appendonly no
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
     read_only: true
     tmpfs:
+      - /data:rw,noexec,nosuid,uid=999,gid=999,size=16m
       - /tmp:rw,noexec,nosuid,size=16m
     pids_limit: 64
 

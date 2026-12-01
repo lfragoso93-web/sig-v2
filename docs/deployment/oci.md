@@ -12,7 +12,7 @@ Nao usar deploy manual por SSH, `git pull`, edicao manual do `.env` ou `docker c
 
 ## Seguranca operacional
 
-Mantenha os servicos de dados sem exposicao publica; nao abra portas de aplicacao como contorno para falha. Nao compartilhe secrets, tokens, dados pessoais ou logs brutos. Backups e volumes existentes devem ser preservados durante deploy e recuperacao. O override `docker-compose.oci.yml` aplica hardening de runtime (`no-new-privileges:true`, `cap_drop: [ALL]` com minimo estrito para `backend`, `read_only: true` + `tmpfs`, `pids_limit`, `net.ipv4.ip_unprivileged_port_start=80` no Nginx e pin `cloudflare/cloudflared:2026.11.2`). Varreduras semanais gratuitas (CodeQL, Trivy, `pip-audit`, `audit-ci`, Ruff Security, Semgrep CE e Architecture Doctor) rodam em `.github/workflows/security-deep-scan.yml` com abertura automatica de Issue `security` em falhas agendadas.
+Mantenha os servicos de dados sem exposicao publica; nao abra portas de aplicacao como contorno para falha. Nao compartilhe secrets, tokens, dados pessoais ou logs brutos. Backups e volumes existentes devem ser preservados durante deploy e recuperacao. O override `docker-compose.oci.yml` aplica hardening de runtime (`no-new-privileges:true`, `cap_drop: [ALL]` com minimo estrito para `backend`, `user: redis` com cache efemero `--save ""` e `/data` em `tmpfs` no Redis, `read_only: true` + `tmpfs`, `pids_limit`, `net.ipv4.ip_unprivileged_port_start=80` no Nginx e pin `cloudflare/cloudflared:2026.11.2`). Varreduras semanais gratuitas (CodeQL, Trivy, `pip-audit`, `audit-ci`, Ruff Security, Semgrep CE e Architecture Doctor) rodam em `.github/workflows/security-deep-scan.yml` com abertura automatica de Issue `security` em falhas agendadas.
 
 ## Documentos
 

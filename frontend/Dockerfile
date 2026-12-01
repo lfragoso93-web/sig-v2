@@ -38,6 +38,20 @@ RUN apk upgrade --no-cache \
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build --chown=nginx:nginx /app/dist /usr/share/nginx/html
 
+# Quando VITE_API_URL for uma origem absoluta cross-origin, autoriza apenas essa
+# origem no connect-src da CSP (em todas as ocorrências do default.conf).
+ARG VITE_API_URL=""
+RUN case "$VITE_API_URL" in \
+      http://*|https://*) \
+        scheme="${VITE_API_URL%%://*}"; \
+        rest="${VITE_API_URL#*://}"; \
+        host="${rest%%/*}"; \
+        case "$host" in \
+          ""|*[!A-Za-z0-9._:-]*) ;; \
+          *) sed -i "s|connect-src 'self';|connect-src 'self' ${scheme}://${host};|g" /etc/nginx/conf.d/default.conf ;; \
+        esac ;; \
+    esac
+
 USER 101:101
 
 EXPOSE 80
