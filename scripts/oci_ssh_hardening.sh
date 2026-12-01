@@ -4,10 +4,11 @@ umask 022
 
 # SGI v2 — OCI Production SSH Hardening (Phase 2B)
 # Escopo:
-#   - Hardening do OpenSSH em /etc/ssh/sshd_config.d/99-sgi-hardening.conf
-#     (apenas chave pública, sem root login, sem senha, sem forwarding, AllowUsers restrito)
-#   - Trava anti-lockout obrigatória: valida authorized_keys do usuário permitido antes de alterar
-#   - Validação obrigatória com `sshd -t` e rollback automático em caso de erro
+#   - Hardening do OpenSSH em /etc/ssh/sshd_config.d/00-sgi-hardening.conf
+#     (precedência first-match do OpenSSH sobre 50-cloud-init.conf / 60-cloudimg-settings.conf)
+#   - Trava anti-lockout obrigatória: valida chaves públicas reais com `ssh-keygen -l -f`
+#   - Validação obrigatória com `sshd -t` e conferência dos valores efetivos via `sshd -T`,
+#     com rollback automático em caso de erro ou divergência
 #   - Instalação e ativação do `sshguard` (proteção leve contra brute-force SSH)
 #
 # NÃO altera:
@@ -25,7 +26,7 @@ Uso: sudo bash scripts/oci_ssh_hardening.sh [--dry-run | --apply] [--allow-user 
 
 Opções:
   --dry-run          Exibe validações e arquivo planejado sem modificar o host (padrão).
-  --apply            Aplica o drop-in OpenSSH (com rollback automático se `sshd -t` falhar) e ativa sshguard.
+  --apply            Aplica o drop-in OpenSSH (com rollback automático se `sshd -t` ou `sshd -T` falhar) e ativa sshguard.
   --allow-user USER  Usuário único permitido no SSH (padrão: SUDO_USER ou ubuntu).
   --skip-sshguard    Não instala/habilita o pacote sshguard.
 EOF
@@ -64,17 +65,38 @@ USER_HOME="$(printf '%s' "${PASSWD_LINE}" | awk -F: '{print $6}')"
 
 AUTH_KEYS="${USER_HOME}/.ssh/authorized_keys"
 [ -f "${AUTH_KEYS}" ] && [ ! -L "${AUTH_KEYS}" ] || fail "trava anti-lockout: ${AUTH_KEYS} ausente ou symlink"
-VALID_KEYS="$(grep -Ec '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:space:]]+' "${AUTH_KEYS}" || true)"
-[ "${VALID_KEYS}" -ge 1 ] || fail "trava anti-lockout: nenhuma chave pública SSH válida encontrada em ${AUTH_KEYS}"
+command -v ssh-keygen >/dev/null 2>&1 || fail "trava anti-lockout: binário 'ssh-keygen' não encontrado"
 
-log "Modo: ${MODE} | Usuário permitido: ${ALLOW_USER} | Chaves válidas detectadas: ${VALID_KEYS}"
+# Valida o material real das chaves públicas em authorized_keys (linha a linha)
+# usando ssh-keygen -l -f para rejeitar entradas truncadas ou malformadas.
+VALID_KEYS=0
+TMP_KEY_LINE="$(mktemp)"
+trap 'rm -f -- "${TMP_KEY_LINE}"' EXIT
+while IFS= read -r raw_line || [ -n "${raw_line}" ]; do
+  trimmed="$(printf '%s' "${raw_line}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  [ -z "${trimmed}" ] && continue
+  case "${trimmed}" in
+    \#*) continue ;;
+  esac
+  printf '%s\n' "${trimmed}" > "${TMP_KEY_LINE}"
+  if ssh-keygen -l -f "${TMP_KEY_LINE}" >/dev/null 2>&1; then
+    VALID_KEYS=$((VALID_KEYS + 1))
+  fi
+done < "${AUTH_KEYS}"
+rm -f -- "${TMP_KEY_LINE}"
+trap - EXIT
+
+[ "${VALID_KEYS}" -ge 1 ] || fail "trava anti-lockout: nenhuma chave pública SSH criptograficamente válida encontrada em ${AUTH_KEYS}"
+
+log "Modo: ${MODE} | Usuário permitido: ${ALLOW_USER} | Chaves válidas confirmadas por ssh-keygen: ${VALID_KEYS}"
 
 DROPIN_DIR="/etc/ssh/sshd_config.d"
-DROPIN_FILE="${DROPIN_DIR}/99-sgi-hardening.conf"
+DROPIN_FILE="${DROPIN_DIR}/00-sgi-hardening.conf"
 
 render_config() {
   cat <<EOF
 # Managed by SGI v2 scripts/oci_ssh_hardening.sh (Phase 2B)
+# Prefixo 00- garante precedência first-match no OpenSSH sobre drop-ins de cloud-init.
 # Porta SSH intencionalmente preservada para manter compatibilidade com OCI_SSH_PORT.
 PermitRootLogin no
 PasswordAuthentication no
@@ -100,7 +122,7 @@ if [ "${MODE}" = "dry-run" ]; then
   if [ "${SKIP_SSHGUARD}" = "false" ]; then
     log "[dry-run] Instalaria e habilitaria sshguard."
   fi
-  log "[dry-run] Validaria com 'sshd -t' antes de recarregar o serviço SSH."
+  log "[dry-run] Validaria com 'sshd -t' e confirmaria precedência efetiva com 'sshd -T' antes de recarregar o serviço SSH."
   exit 0
 fi
 
@@ -129,8 +151,27 @@ if ! sshd -t; then
   rollback_dropin
   fail "sshd -t falhou; alteração revertida automaticamente para evitar lockout"
 fi
+
+# Verifica que as diretivas críticas realmente prevaleceram na configuração efetiva
+EFFECTIVE_SSHD="$(sshd -T -C "user=${ALLOW_USER},host=localhost,addr=127.0.0.1" 2>/dev/null || true)"
+for required_setting in \
+  "permitrootlogin no" \
+  "passwordauthentication no" \
+  "kbdinteractiveauthentication no" \
+  "permitemptypasswords no" \
+  "pubkeyauthentication yes" \
+  "authenticationmethods publickey" \
+  "x11forwarding no" \
+  "allowtcpforwarding no" \
+  "allowagentforwarding no"; do
+  if ! printf '%s\n' "${EFFECTIVE_SSHD}" | grep -Fxq "${required_setting}"; then
+    rollback_dropin
+    fail "precedência efetiva não confirmada em sshd -T para '${required_setting}'; alteração revertida automaticamente"
+  fi
+done
+
 [ -n "${BACKUP_FILE}" ] && rm -f -- "${BACKUP_FILE}"
-log "OK: ${DROPIN_FILE} validado com sshd -t"
+log "OK: ${DROPIN_FILE} validado com sshd -t e precedência efetiva confirmada via sshd -T"
 
 if systemctl list-unit-files ssh.service >/dev/null 2>&1 && systemctl is-active --quiet ssh; then
   systemctl reload ssh

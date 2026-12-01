@@ -194,19 +194,19 @@ else
 fi
 
 # 6. Hardening de SSH e proteção brute-force (Fase 2B)
-if [ -f /etc/ssh/sshd_config.d/99-sgi-hardening.conf ]; then
+if [ -f /etc/ssh/sshd_config.d/00-sgi-hardening.conf ]; then
   if command -v sshd >/dev/null 2>&1; then
     SSHD_DUMP="$(sshd -T 2>/dev/null || true)"
-    if printf '%s\n' "${SSHD_DUMP}" | grep -q '^permitrootlogin no$' && printf '%s\n' "${SSHD_DUMP}" | grep -q '^passwordauthentication no$'; then
-      ok "OpenSSH endurecido (PermitRootLogin no, PasswordAuthentication no)"
+    if printf '%s\n' "${SSHD_DUMP}" | grep -Fxq 'permitrootlogin no' && printf '%s\n' "${SSHD_DUMP}" | grep -Fxq 'passwordauthentication no' && printf '%s\n' "${SSHD_DUMP}" | grep -Fxq 'allowtcpforwarding no'; then
+      ok "OpenSSH endurecido (00-sgi-hardening.conf efetivo: PermitRootLogin=no, PasswordAuthentication=no, AllowTcpForwarding=no)"
     else
-      warn "Drop-in SSH presente, mas sshd -T não confirmou PermitRootLogin=no e PasswordAuthentication=no"
+      warn "Drop-in SSH presente, mas sshd -T não confirmou todas as diretivas de hardening efetivas"
     fi
   else
-    ok "Drop-in /etc/ssh/sshd_config.d/99-sgi-hardening.conf presente"
+    ok "Drop-in /etc/ssh/sshd_config.d/00-sgi-hardening.conf presente"
   fi
 else
-  warn "Hardening SSH (Fase 2B) ainda não aplicado (/etc/ssh/sshd_config.d/99-sgi-hardening.conf ausente)"
+  warn "Hardening SSH (Fase 2B) ainda não aplicado (/etc/ssh/sshd_config.d/00-sgi-hardening.conf ausente)"
 fi
 
 if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet sshguard 2>/dev/null; then

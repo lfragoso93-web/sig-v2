@@ -98,12 +98,12 @@ systemctl list-timers sgi-offsite-backup.timer
 
 ## 4. Fase 2B — Hardening Seguro de SSH (com trava anti-lockout)
 
-O script `scripts/oci_ssh_hardening.sh` aplica `/etc/ssh/sshd_config.d/99-sgi-hardening.conf` (`PermitRootLogin no`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `AuthenticationMethods publickey`, `MaxAuthTries 3`, `X11Forwarding no`, `AllowTcpForwarding no`, `AllowUsers <usuario>`) e instala o `sshguard` (proteção leve contra força bruta SSH).
+O script `scripts/oci_ssh_hardening.sh` aplica `/etc/ssh/sshd_config.d/00-sgi-hardening.conf` (prefixo `00-` para precedência *first-match* no OpenSSH sobre `50-cloud-init.conf`, definindo `PermitRootLogin no`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `AuthenticationMethods publickey`, `MaxAuthTries 3`, `X11Forwarding no`, `AllowTcpForwarding no`, `AllowAgentForwarding no`, `AllowUsers <usuario>`) e instala o `sshguard` (proteção leve contra força bruta SSH).
 
 Seguranças embutidas contra lockout:
 - **Não altera a porta SSH** (mantém compatibilidade total com `OCI_SSH_PORT` do `deploy-oci.yml`).
-- Exige pelo menos uma chave pública válida em `~/.ssh/authorized_keys` do usuário permitido antes de qualquer alteração.
-- Executa `sshd -t` após gravar o arquivo e faz **rollback automático** caso falhe.
+- Valida o material criptográfico de cada chave em `~/.ssh/authorized_keys` via `ssh-keygen -l -f` antes de qualquer alteração.
+- Executa `sshd -t` e confirma a precedência efetiva via `sshd -T` após gravar o arquivo, fazendo **rollback automático** caso falhe ou alguma diretiva seja sobrescrita.
 - Usa `systemctl reload ssh` (preserva a sessão SSH atual).
 
 ```bash

@@ -10,6 +10,8 @@ def test_oci_ssh_hardening_script_enforces_antilockout_and_preserves_port() -> N
 
     assert 'MODE="dry-run"' in script
     assert "authorized_keys" in script
+    assert "ssh-keygen -l -f" in script
+    assert "00-sgi-hardening.conf" in script
     assert "trava anti-lockout" in script
     assert "PermitRootLogin no" in script
     assert "PasswordAuthentication no" in script
@@ -20,6 +22,7 @@ def test_oci_ssh_hardening_script_enforces_antilockout_and_preserves_port() -> N
     assert "AllowTcpForwarding no" in script
     assert "AllowUsers ${ALLOW_USER}" in script
     assert "if ! sshd -t; then" in script
+    assert "sshd -T -C" in script
     assert "rollback_dropin" in script
     assert "systemctl reload ssh" in script
     assert "sshguard" in script
@@ -45,9 +48,10 @@ def test_oci_offsite_backup_install_timer_enforces_mode_600_env_file() -> None:
 def test_oci_host_security_audit_checks_phase2b_ssh_and_sshguard() -> None:
     script = (ROOT / "scripts" / "oci_host_security_audit.sh").read_text(encoding="utf-8")
 
-    assert "/etc/ssh/sshd_config.d/99-sgi-hardening.conf" in script
+    assert "/etc/ssh/sshd_config.d/00-sgi-hardening.conf" in script
     assert "permitrootlogin no" in script
     assert "passwordauthentication no" in script
+    assert "allowtcpforwarding no" in script
     assert "systemctl is-active --quiet sshguard" in script
 
 
