@@ -24,6 +24,7 @@ from app.services.dividend_brapi_payload import (
     iter_brapi_result_entries,
 )
 from app.services.dividend_history_seed_service import _yf_symbol
+from app.services.dividend_type_service import normalize_dividend_type
 from app.services.pre_prod_dividends_seed_collector import (
     StrictDividendCollectionError,
     StrictDividendProviderResult,
@@ -31,6 +32,26 @@ from app.services.pre_prod_dividends_seed_collector import (
 
 YahooHistoryRow = tuple[date, float] | tuple[date, float, dict[str, Any]]
 YahooHistoryFetcher = Callable[[str], Awaitable[list[YahooHistoryRow]]]
+
+_SINGLE_DIGIT_B3_SHARE_CLASS: dict[str, str] = {
+    "3": "ON",
+    "4": "PN",
+    "5": "PNA",
+    "6": "PNB",
+    "7": "PNC",
+    "8": "PND",
+}
+
+
+def expected_b3_share_classes(ticker: str, asset_type: str) -> frozenset[str] | None:
+    """Retorna as classes acionárias B3 válidas (typeStock) para uma ação/unit."""
+    if asset_type.strip().upper() != "ACAO":
+        return None
+    normalized = ticker.strip().upper()
+    if normalized.endswith("11"):
+        return frozenset({"UNT", "UNIT"})
+    single = _SINGLE_DIGIT_B3_SHARE_CLASS.get(normalized[-1:])
+    return frozenset({single}) if single else None
 
 
 class StrictB3DividendProvider:
@@ -47,7 +68,8 @@ class StrictB3DividendProvider:
                 ticker=ticker, asset_type=asset_type
             )
         except B3ListedCompaniesError as exc:
-            if "sem cÃƒÂ³digo de emissor resolvÃƒÂ­vel" in str(exc).lower():
+            err_msg = str(exc).lower()
+            if "emissor resolv" in err_msg:
                 return StrictDividendProviderResult(
                     source="b3", rows=(), empty_reason="provider_no_coverage_issuer"
                 )
@@ -58,17 +80,13 @@ class StrictB3DividendProvider:
             )
         normalized: list[dict[str, Any]] = []
         is_bdr = asset_type.strip().upper() == "BDR"
-        suffix = ticker.strip()[-1:]
-        expected_share_class = {
-            "3": "ON", "4": "PN", "5": "PNA", "6": "PNB",
-            "7": "PNC", "8": "PND",
-        }.get(suffix) if asset_type.strip().upper() == "ACAO" else None
+        expected_classes = expected_b3_share_classes(ticker, asset_type)
         supplement_cash = (supplement or {}).get("cashDividends", [])
         for row in rows:
             item = dict(row)
             if not is_bdr:
                 row_class = str(item.get("typeStock") or "").strip().upper()
-                if expected_share_class and row_class and row_class != expected_share_class:
+                if expected_classes and row_class and row_class not in expected_classes:
                     continue
                 item["label"] = item.get("corporateAction") or item.get("label")
                 item["rate"] = item.get("valueCash") or item.get("rate")
@@ -76,19 +94,23 @@ class StrictB3DividendProvider:
                     item.get("lastDatePriorEx") or item.get("lastDatePrior")
                 )
                 item["approvedOn"] = item.get("dateApproval") or item.get("approvedOn")
+                item_div_type = normalize_dividend_type(item.get("label"))
                 # Supplement records include payment date and ISIN for a
                 # shorter window. Join only on exact official identity fields.
                 for detail in (supplement_cash if isinstance(supplement_cash, list) else ()):
                     if not isinstance(detail, dict):
                         continue
                     try:
-                        rate_matches = Decimal(str(detail.get("rate"))) == Decimal(str(item.get("rate")))
+                        rate_matches = abs(
+                            Decimal(str(detail.get("rate")))
+                            - Decimal(str(item.get("rate")))
+                        ) <= Decimal("0.000001")
                     except (InvalidOperation, TypeError, ValueError):
                         rate_matches = False
                     if (
                         str(detail.get("lastDatePrior") or "") == str(item.get("lastDatePrior") or "")
                         and rate_matches
-                        and str(detail.get("label") or "").upper() == str(item.get("label") or "").upper()
+                        and normalize_dividend_type(detail.get("label")) == item_div_type
                     ):
                         item["paymentDate"] = detail.get("paymentDate")
                         item["isinCode"] = detail.get("isinCode")

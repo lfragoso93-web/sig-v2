@@ -136,7 +136,7 @@ async def _fetch_full_history(
 def _has_nearby_existing_date(
     event_date: date,
     existing_dates: set[date],
-    tolerance_days: int = 5,
+    tolerance_days: int = 7,
 ) -> bool:
     for d in existing_dates:
         if abs((d - event_date).days) <= tolerance_days:
@@ -167,17 +167,26 @@ async def seed_full_dividend_history(
 
     existing_rows = (
         await db.execute(
-            select(AssetDividend.ex_date, AssetDividend.record_date).where(
-                AssetDividend.asset_id == asset.id
-            )
+            select(
+                AssetDividend.ex_date,
+                AssetDividend.record_date,
+                AssetDividend.payment_date,
+                AssetDividend.source,
+            ).where(AssetDividend.asset_id == asset.id)
         )
     ).all()
     existing_dates: set[date] = set()
-    for ex_d, rec_d in existing_rows:
+    authoritative_min_ex: date | None = None
+    for ex_d, rec_d, pay_d, src in existing_rows:
         if ex_d is not None:
             existing_dates.add(ex_d)
+            if str(src or "").strip().lower() in {"b3", "brapi"}:
+                if authoritative_min_ex is None or ex_d < authoritative_min_ex:
+                    authoritative_min_ex = ex_d
         if rec_d is not None:
             existing_dates.add(rec_d)
+        if pay_d is not None:
+            existing_dates.add(pay_d)
 
     history = await _fetch_full_history(
         ticker,
@@ -193,6 +202,14 @@ async def seed_full_dividend_history(
 
     for event_date, amount in history:
         if end_date is not None and event_date > end_date:
+            continue
+        # Se fontes oficiais (B3/BRAPI) já cobrem o ativo a partir de authoritative_min_ex,
+        # não inserir eventos especulativos do Yahoo nessa janela recente.
+        if (
+            asset_type in NATIONAL_TYPES
+            and authoritative_min_ex is not None
+            and event_date >= authoritative_min_ex
+        ):
             continue
         if _has_nearby_existing_date(event_date, existing_dates):
             continue

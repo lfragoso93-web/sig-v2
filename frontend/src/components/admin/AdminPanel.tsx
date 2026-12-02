@@ -22,6 +22,7 @@ import ProviderConfigPanel from '@/components/admin/ProviderConfigPanel'
 import LlmConfigPanel from '@/components/admin/LlmConfigPanel'
 import BootstrapPanel from '@/components/admin/BootstrapPanel'
 import ScheduledJobsPanel from '@/components/admin/ScheduledJobsPanel'
+import DividendDeduplicationPanel from '@/components/admin/DividendDeduplicationPanel'
 import { isStrongPassword } from '@/utils/passwordPolicy'
 
 // ── Types ────────────────────────────────────────────
@@ -920,6 +921,7 @@ export default function AdminPanel() {
   const [openProviders, setOpenProviders] = useState(false)
   const [openBootstrap, setOpenBootstrap] = useState(false)
   const [openScheduler, setOpenScheduler] = useState(true)
+  const [openDivAudit,  setOpenDivAudit]  = useState(false)
   const [openAudit,     setOpenAudit]     = useState(false)
 
   return (
@@ -982,6 +984,16 @@ export default function AdminPanel() {
         onToggle={() => setOpenScheduler(v => !v)}
       >
         <ScheduledJobsPanel />
+      </AdminSectionCard>
+
+      <AdminSectionCard
+        icon={Database}
+        title="Integridade e Deduplicação de Proventos"
+        subtitle="Auditoria somente leitura e limpeza segura de proventos duplicados com recálculo de snapshots"
+        open={openDivAudit}
+        onToggle={() => setOpenDivAudit(v => !v)}
+      >
+        <DividendDeduplicationPanel />
       </AdminSectionCard>
 
       <AdminSectionCard
