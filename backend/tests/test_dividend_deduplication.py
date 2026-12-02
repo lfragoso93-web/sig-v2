@@ -726,3 +726,61 @@ async def test_collapsed_aggregate_protects_similar_sibling_components_from_merg
         )
     ).scalars().all()
     assert len(remaining_after) == 2
+
+
+@pytest.mark.asyncio
+async def test_incremental_upsert_drops_aggregate_and_preserves_both_similar_components(
+    db: AsyncSession,
+) -> None:
+    sanb = Asset(ticker="SANB11", name="Santander", asset_type="ACAO", currency="BRL")
+    db.add(sanb)
+    await db.commit()
+
+    created, updated, unchanged = await _upsert_parsed_events(
+        db,
+        asset_id=sanb.id,
+        asset_type="ACAO",
+        source="b3",
+        raw_rows=(
+            {
+                "lastDatePrior": "2026-09-10",
+                "paymentDate": "2026-09-25",
+                "approvedOn": "2026-09-01",
+                "rate": "0.10000000",
+                "label": "DIVIDENDO",
+                "eventCategory": "cash",
+            },
+            {
+                "lastDatePrior": "2026-09-10",
+                "paymentDate": "2026-09-25",
+                "approvedOn": "2026-09-01",
+                "rate": "0.10400000",
+                "label": "DIVIDENDO",
+                "eventCategory": "cash",
+            },
+            {
+                "lastDatePrior": "2026-09-10",
+                "paymentDate": "2026-09-25",
+                "rate": "0.20400000",
+                "label": "DIVIDENDO",
+                "eventCategory": "cash",
+            },
+        ),
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 12, 31),
+    )
+    assert created == 2
+    assert updated == 0
+    assert unchanged == 1
+
+    rows = (
+        await db.execute(
+            select(AssetDividend)
+            .where(AssetDividend.asset_id == sanb.id)
+            .order_by(AssetDividend.value_per_unit.asc())
+        )
+    ).scalars().all()
+    assert [Decimal(str(r.value_per_unit)) for r in rows] == [
+        Decimal("0.10000000"),
+        Decimal("0.10400000"),
+    ]

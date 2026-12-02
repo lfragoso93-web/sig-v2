@@ -411,6 +411,29 @@ def _find_same_source_aggregate_ids(
     return aggregate_ids, protected_component_pairs
 
 
+def filter_incoming_batch_aggregates(
+    *,
+    asset_id: int,
+    snapshots: Sequence[EventSnapshot],
+) -> tuple[set[int], dict[int, str]]:
+    """Detecta agregados redundantes no lote entrante e marca seus componentes irmãos."""
+    aggregate_ids, protected_pairs = _find_same_source_aggregate_ids(snapshots)
+    snap_by_id = {s.id: s for s in snapshots}
+    component_groups: dict[int, str] = {}
+    for left_id, right_id in protected_pairs:
+        sample = snap_by_id.get(left_id)
+        if sample is None:
+            continue
+        pay_tag = (sample.payment_date or sample.ex_date).isoformat()
+        group_tag = (
+            f"agg:{asset_id}:{sample.source}:{sample.ex_date.isoformat()}:"
+            f"{sample.dividend_type.value}:{pay_tag}"
+        )
+        component_groups[left_id] = group_tag
+        component_groups[right_id] = group_tag
+    return aggregate_ids, component_groups
+
+
 @dataclass
 class AssetDeduplicationPlan:
     asset_id: int

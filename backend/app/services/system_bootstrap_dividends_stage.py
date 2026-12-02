@@ -19,10 +19,15 @@ from app.models.asset_universe_membership import AssetUniverseMembership
 from app.models.dividend_enums import DividendType
 from app.models.transaction import Transaction
 from app.services.dividend_deduplication_service import (
+    _AGGREGATE_COMPONENT_GROUP_KEY,
     EventSnapshot,
+    filter_incoming_batch_aggregates,
     reconcile_incoming_event_against_existing,
 )
-from app.services.dividend_event_normalizer import parse_dividend_event
+from app.services.dividend_event_normalizer import (
+    ParsedDividendEvent,
+    parse_dividend_event,
+)
 from app.services.dividend_history_seed_service import seed_full_dividend_history
 from app.services.dividend_ticker_policy import is_event_ticker
 from app.services.dividend_type_service import normalize_dividend_type
@@ -147,17 +152,22 @@ async def _upsert_parsed_events(
     deleted_shadowed = 0
     norm_source = source.strip().lower()
 
-    for raw_row in raw_rows:
+    # Pré-parse do lote inteiro para eliminar agregados redundantes da mesma fonte
+    # e marcar os componentes irmãos antes da reconciliação par-a-par
+    parsed_batch: list[
+        tuple[int, dict, ParsedDividendEvent, DividendType, Decimal, EventSnapshot]
+    ] = []
+    for idx, raw_row in enumerate(raw_rows, start=1):
         parsed = parse_dividend_event(raw_row)
         if parsed is None:
             continue
         if not (start_date <= parsed.ex_date <= end_date):
             continue
-
         div_type = normalize_dividend_type(parsed.dividend_type)
         val_dec = _quantize_val(parsed.value_per_unit) or Decimal("0")
-        incoming = EventSnapshot(
-            id=0,
+        payload_copy = dict(raw_row)
+        snap = EventSnapshot(
+            id=-idx,
             asset_id=asset_id,
             record_date=parsed.record_date,
             ex_date=parsed.ex_date,
@@ -166,8 +176,33 @@ async def _upsert_parsed_events(
             dividend_type=div_type,
             value_per_unit=val_dec,
             source=norm_source,
-            raw_payload=dict(raw_row),
+            raw_payload=payload_copy,
         )
+        parsed_batch.append((-idx, payload_copy, parsed, div_type, val_dec, snap))
+
+    batch_agg_ids, batch_comp_groups = filter_incoming_batch_aggregates(
+        asset_id=asset_id,
+        snapshots=[item[5] for item in parsed_batch],
+    )
+
+    for synth_id, payload_copy, parsed, div_type, val_dec, incoming in parsed_batch:
+        if synth_id in batch_agg_ids:
+            unchanged += 1
+            continue
+        if synth_id in batch_comp_groups:
+            payload_copy[_AGGREGATE_COMPONENT_GROUP_KEY] = batch_comp_groups[synth_id]
+            incoming = EventSnapshot(
+                id=0,
+                asset_id=asset_id,
+                record_date=incoming.record_date,
+                ex_date=incoming.ex_date,
+                payment_date=incoming.payment_date,
+                approved_on=incoming.approved_on,
+                dividend_type=div_type,
+                value_per_unit=val_dec,
+                source=norm_source,
+                raw_payload=payload_copy,
+            )
 
         action, target_row, shadowed_yahoo = reconcile_incoming_event_against_existing(
             incoming=incoming,
@@ -332,7 +367,7 @@ async def _upsert_parsed_events(
             related_to=parsed.related_to,
             remarks=parsed.remarks,
             source=norm_source,
-            raw_payload=dict(raw_row),
+            raw_payload=payload_copy,
         )
         db.add(new_row)
         existing_rows.append(new_row)
