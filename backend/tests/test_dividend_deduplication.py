@@ -784,3 +784,54 @@ async def test_incremental_upsert_drops_aggregate_and_preserves_both_similar_com
         Decimal("0.10000000"),
         Decimal("0.10400000"),
     ]
+
+    # Revisão subsequente de um dos componentes (0.100 -> 0.101, agregado 0.205)
+    # deve atualizar o slot correspondente sem inserir um terceiro registro
+    c2, u2, unch2 = await _upsert_parsed_events(
+        db,
+        asset_id=sanb.id,
+        asset_type="ACAO",
+        source="b3",
+        raw_rows=(
+            {
+                "lastDatePrior": "2026-09-10",
+                "paymentDate": "2026-09-25",
+                "approvedOn": "2026-09-01",
+                "rate": "0.10100000",
+                "label": "DIVIDENDO",
+                "eventCategory": "cash",
+            },
+            {
+                "lastDatePrior": "2026-09-10",
+                "paymentDate": "2026-09-25",
+                "approvedOn": "2026-09-01",
+                "rate": "0.10400000",
+                "label": "DIVIDENDO",
+                "eventCategory": "cash",
+            },
+            {
+                "lastDatePrior": "2026-09-10",
+                "paymentDate": "2026-09-25",
+                "rate": "0.20500000",
+                "label": "DIVIDENDO",
+                "eventCategory": "cash",
+            },
+        ),
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 12, 31),
+    )
+    assert c2 == 0
+    assert u2 == 1
+    assert unch2 == 2
+
+    rows_after = (
+        await db.execute(
+            select(AssetDividend)
+            .where(AssetDividend.asset_id == sanb.id)
+            .order_by(AssetDividend.value_per_unit.asc())
+        )
+    ).scalars().all()
+    assert [Decimal(str(r.value_per_unit)) for r in rows_after] == [
+        Decimal("0.10100000"),
+        Decimal("0.10400000"),
+    ]

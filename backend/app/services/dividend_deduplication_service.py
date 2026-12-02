@@ -74,11 +74,19 @@ _MERGEABLE_METADATA_FIELDS = (
 _AGGREGATE_COMPONENT_GROUP_KEY = "canonicalAggregateComponentGroup"
 
 
-def _aggregate_component_group(raw_payload: dict[str, Any] | None) -> str | None:
+def _aggregate_component_group_and_slot(
+    raw_payload: dict[str, Any] | None,
+) -> tuple[str, str] | None:
     if not isinstance(raw_payload, dict):
         return None
     val = raw_payload.get(_AGGREGATE_COMPONENT_GROUP_KEY)
-    return str(val) if val else None
+    if not val:
+        return None
+    text = str(val)
+    if "#" in text:
+        group, slot = text.rsplit("#", 1)
+        return group, slot
+    return text, ""
 
 
 def _norm_source(source: str | None) -> str:
@@ -325,10 +333,13 @@ def match_duplicate_pair(
     # Caso 2: ambos têm exatamente a mesma payment_date (ou ambos None),
     # approved_on compatível e valor alterado dentro da faixa de atualização Selic/precisão
     if left.payment_date == right.payment_date:
-        left_comp_group = _aggregate_component_group(left.raw_payload)
+        left_comp = _aggregate_component_group_and_slot(left.raw_payload)
+        right_comp = _aggregate_component_group_and_slot(right.raw_payload)
         if (
-            left_comp_group is not None
-            and left_comp_group == _aggregate_component_group(right.raw_payload)
+            left_comp is not None
+            and right_comp is not None
+            and left_comp[0] == right_comp[0]
+            and left_comp[1] != right_comp[1]
         ):
             return None
         if _values_within_tolerance(
@@ -416,21 +427,27 @@ def filter_incoming_batch_aggregates(
     asset_id: int,
     snapshots: Sequence[EventSnapshot],
 ) -> tuple[set[int], dict[int, str]]:
-    """Detecta agregados redundantes no lote entrante e marca seus componentes irmãos."""
+    """Detecta agregados redundantes no lote entrante e marca seus componentes irmãos com slot."""
     aggregate_ids, protected_pairs = _find_same_source_aggregate_ids(snapshots)
     snap_by_id = {s.id: s for s in snapshots}
     component_groups: dict[int, str] = {}
     for left_id, right_id in protected_pairs:
-        sample = snap_by_id.get(left_id)
-        if sample is None:
+        left_snap = snap_by_id.get(left_id)
+        right_snap = snap_by_id.get(right_id)
+        if left_snap is None or right_snap is None:
             continue
+        ordered_pair = sorted(
+            (left_snap, right_snap),
+            key=lambda s: (s.value_per_unit, s.id),
+        )
+        sample = ordered_pair[0]
         pay_tag = (sample.payment_date or sample.ex_date).isoformat()
         group_tag = (
             f"agg:{asset_id}:{sample.source}:{sample.ex_date.isoformat()}:"
             f"{sample.dividend_type.value}:{pay_tag}"
         )
-        component_groups[left_id] = group_tag
-        component_groups[right_id] = group_tag
+        component_groups[ordered_pair[0].id] = f"{group_tag}#0"
+        component_groups[ordered_pair[1].id] = f"{group_tag}#1"
     return aggregate_ids, component_groups
 
 
@@ -497,11 +514,25 @@ def plan_asset_dividend_deduplication(
 
     # 3. Remoção de linhas agregadas redundantes da mesma fonte
     aggregate_ids, protected_component_pairs = _find_same_source_aggregate_ids(active)
+    snap_by_id_active = {s.id: s for s in active}
     protected_component_groups: dict[int, str] = {}
     for left_id, right_id in protected_component_pairs:
-        group_tag = f"agg:{asset_id}:{left_id}:{right_id}"
-        protected_component_groups[left_id] = group_tag
-        protected_component_groups[right_id] = group_tag
+        left_snap = snap_by_id_active.get(left_id)
+        right_snap = snap_by_id_active.get(right_id)
+        if left_snap is None or right_snap is None:
+            continue
+        ordered_pair = sorted(
+            (left_snap, right_snap),
+            key=lambda s: (s.value_per_unit, s.id),
+        )
+        sample = ordered_pair[0]
+        pay_tag = (sample.payment_date or sample.ex_date).isoformat()
+        group_tag = (
+            f"agg:{asset_id}:{sample.source}:{sample.ex_date.isoformat()}:"
+            f"{sample.dividend_type.value}:{pay_tag}"
+        )
+        protected_component_groups[ordered_pair[0].id] = f"{group_tag}#0"
+        protected_component_groups[ordered_pair[1].id] = f"{group_tag}#1"
     if aggregate_ids:
         remaining: list[EventSnapshot] = []
         for snap in active:
