@@ -294,6 +294,15 @@ def match_duplicate_pair(
 
     # Duplicata entre fontes autoritativas distintas (ex.: b3 vs brapi)
     if left.source != right.source:
+        left_comp = _aggregate_component_group_and_slot(left.raw_payload)
+        right_comp = _aggregate_component_group_and_slot(right.raw_payload)
+        if (
+            left_comp is not None
+            and right_comp is not None
+            and left_comp[0] == right_comp[0]
+            and left_comp[1] != right_comp[1]
+        ):
+            return None
         if not _dates_close_for_event(left, right, _CROSS_SOURCE_EX_DAY_WINDOW):
             return None
         if (
@@ -443,7 +452,7 @@ def filter_incoming_batch_aggregates(
         sample = ordered_pair[0]
         pay_tag = (sample.payment_date or sample.ex_date).isoformat()
         group_tag = (
-            f"agg:{asset_id}:{sample.source}:{sample.ex_date.isoformat()}:"
+            f"agg:{asset_id}:{sample.ex_date.isoformat()}:"
             f"{sample.dividend_type.value}:{pay_tag}"
         )
         component_groups[ordered_pair[0].id] = f"{group_tag}#0"
@@ -528,7 +537,7 @@ def plan_asset_dividend_deduplication(
         sample = ordered_pair[0]
         pay_tag = (sample.payment_date or sample.ex_date).isoformat()
         group_tag = (
-            f"agg:{asset_id}:{sample.source}:{sample.ex_date.isoformat()}:"
+            f"agg:{asset_id}:{sample.ex_date.isoformat()}:"
             f"{sample.dividend_type.value}:{pay_tag}"
         )
         protected_component_groups[ordered_pair[0].id] = f"{group_tag}#0"

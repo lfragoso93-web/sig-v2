@@ -322,14 +322,15 @@ async def _upsert_parsed_events(
                     target_row.source = norm_source
                     changed = True
 
-            if synth_id in batch_comp_groups:
+            if synth_id in batch_comp_groups and incoming_rank <= target_rank:
                 group_slot = batch_comp_groups[synth_id]
                 existing_payload = (
                     dict(target_row.raw_payload)
                     if isinstance(target_row.raw_payload, dict)
                     else {}
                 )
-                if existing_payload.get(_AGGREGATE_COMPONENT_GROUP_KEY) != group_slot:
+                existing_slot = existing_payload.get(_AGGREGATE_COMPONENT_GROUP_KEY)
+                if (existing_slot is None or promoting_source) and existing_slot != group_slot:
                     existing_payload[_AGGREGATE_COMPONENT_GROUP_KEY] = group_slot
                     target_row.raw_payload = existing_payload
                     changed = True
