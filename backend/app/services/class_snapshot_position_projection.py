@@ -31,6 +31,7 @@ def project_class_positions_at(
     actions_by_ticker: Mapping[str, Sequence[NormalizedCorporateAction]],
     *,
     target_date: date,
+    fx_rates_by_date: Mapping[date, Decimal] | None = None,
 ) -> dict[str, ClassProjectedPosition]:
     transactions_list = [
         transaction
@@ -46,6 +47,7 @@ def project_class_positions_at(
         target_date=target_date,
         include_pending_fractions=True,
         include_corporate_action_cash_flows=True,
+        fx_rates_by_date=fx_rates_by_date,
     )
 
     positions: dict[str, ClassProjectedPosition] = {}

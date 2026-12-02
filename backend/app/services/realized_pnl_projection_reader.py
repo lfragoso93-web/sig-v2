@@ -7,10 +7,12 @@ from datetime import UTC, date, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.asset_types import normalize_b3_equity_ticker
 from app.models.transaction import Transaction
 from app.services.corporate_action_position_reader import (
     load_global_corporate_actions_by_ticker,
 )
+from app.services.fx_rate_reader import load_transaction_usd_fx_rates
 from app.services.portfolio_corporate_fraction_settlement_service import (
     apply_portfolio_corporate_fraction_settlements,
 )
@@ -46,19 +48,28 @@ async def load_realized_pnl_by_ticker(
     if not filtered_transactions:
         return {}
 
+    normalized_tickers = [
+        normalize_b3_equity_ticker(
+            str(tx.ticker).strip().upper(),
+            normalize_type(tx.asset_type),
+        )
+        for tx in filtered_transactions
+    ]
     actions_by_ticker = await load_global_corporate_actions_by_ticker(
         db,
-        [str(tx.ticker) for tx in filtered_transactions],
+        normalized_tickers,
     )
     actions_by_ticker = await apply_portfolio_corporate_fraction_settlements(
         db,
         portfolio_id=portfolio_id,
         actions_by_ticker=actions_by_ticker,
     )
+    fx_rates_by_date = await load_transaction_usd_fx_rates(db, filtered_transactions)
     timelines = project_transaction_timelines(
         transactions=filtered_transactions,
         actions_by_ticker=actions_by_ticker,
         target_date=datetime.now(UTC).date(),
+        fx_rates_by_date=fx_rates_by_date,
     )
     return {
         ticker: float(projection.realized_pnl)
@@ -94,19 +105,30 @@ async def load_realized_disposals(
     if not transactions:
         return ()
 
+    normalized_tickers = sorted(
+        {
+            normalize_b3_equity_ticker(
+                str(tx.ticker).strip().upper(),
+                normalize_type(tx.asset_type),
+            )
+            for tx in transactions
+        }
+    )
     actions_by_ticker = await load_global_corporate_actions_by_ticker(
         db,
-        [str(tx.ticker) for tx in transactions],
+        normalized_tickers,
     )
     actions_by_ticker = await apply_portfolio_corporate_fraction_settlements(
         db,
         portfolio_id=portfolio_id,
         actions_by_ticker=actions_by_ticker,
     )
+    fx_rates_by_date = await load_transaction_usd_fx_rates(db, transactions)
     timelines = project_transaction_timelines(
         transactions=transactions,
         actions_by_ticker=actions_by_ticker,
         target_date=end_date,
+        fx_rates_by_date=fx_rates_by_date,
     )
     return tuple(
         disposal

@@ -45,6 +45,7 @@ from app.services.fixed_income_valuation_service import (
 )
 from app.services.fx_rate_reader import (
     load_latest_usd_brl_rate,
+    load_usd_brl_rate_at_or_before,
     load_usd_brl_rates_for_dates,
 )
 from app.services.persisted_current_price_query_service import (
@@ -58,6 +59,7 @@ from app.services.position_timeline_projection import (
     PositionMovementKind,
     project_position_timeline,
 )
+from app.services.treasury_catalog_service import resolve_treasury_symbol
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +104,7 @@ def _cache_key(portfolio_id: int, suffix: str) -> str:
 
 async def invalidate_portfolio_cache(portfolio_id: int) -> None:
     await cache_delete(_cache_key(portfolio_id, "summary"))
+    await cache_delete(_cache_key(portfolio_id, "legacy_summary"))
     await cache_delete(_cache_key(portfolio_id, "positions"))
 
 
@@ -362,14 +365,38 @@ def enrich_with_prices(
 async def _fetch_prices_batch(db: AsyncSession, positions_raw: list[dict]) -> dict[str, float]:
     if not positions_raw:
         return {}
-    tickers = [
-        p["ticker"]
-        for p in positions_raw
-        if not _is_fixed_income_type(p.get("asset_type"))
-    ]
-    if not tickers:
-        return {}
-    return await get_persisted_current_prices(db, tickers)
+    by_type: dict[str, list[str]] = {}
+    treasury_alias_to_raw: dict[str, list[str]] = {}
+    for p in positions_raw:
+        at = normalize_type(p.get("asset_type"))
+        if _is_fixed_income_type(at):
+            continue
+        raw_ticker = str(p["ticker"]).strip().upper()
+        if at == "TESOURO_DIRETO" and isinstance(db, AsyncSession):
+            resolved = await resolve_treasury_symbol(db, raw_ticker)
+            lookup_ticker = resolved.strip().upper() if resolved else raw_ticker
+            treasury_alias_to_raw.setdefault(lookup_ticker, []).append(raw_ticker)
+            by_type.setdefault(at, []).append(lookup_ticker)
+        else:
+            by_type.setdefault(at or "", []).append(raw_ticker)
+
+    prices: dict[str, float] = {}
+    for at, tickers in by_type.items():
+        if not tickers:
+            continue
+        type_arg = at if at else None
+        fetched = await get_persisted_current_prices(db, tickers, asset_type=type_arg)
+        # Fallback sem asset_type somente para tickers não encontrados (ex: aliases legados)
+        missing = [t for t in tickers if t not in fetched]
+        if missing and type_arg is not None:
+            fallback = await get_persisted_current_prices(db, missing)
+            fetched.update(fallback)
+        for ticker_key, price_val in fetched.items():
+            prices[ticker_key] = price_val
+            if at == "TESOURO_DIRETO":
+                for raw_t in treasury_alias_to_raw.get(ticker_key, ()):
+                    prices[raw_t] = price_val
+    return prices
 
 
 _US_STOCK_LOGO_ALIAS: dict[str, str] = {
@@ -702,7 +729,7 @@ async def _non_fixed_income_enriched(
 
 async def get_portfolio_summary(db: AsyncSession, portfolio_id: int, user_id: int) -> dict:
     await get_portfolio(db, portfolio_id, user_id)
-    cache_key = _cache_key(portfolio_id, "summary")
+    cache_key = _cache_key(portfolio_id, "legacy_summary")
     cached = await cache_get(cache_key)
     if cached:
         return cached
@@ -880,19 +907,42 @@ async def get_portfolio_positions(db: AsyncSession, portfolio_id: int, user_id: 
         }
 
     target_by_type = {normalize_type(k): float(v) for k, v in targets_map.items()}
+    has_usd_positions = any(e.get("is_usd", False) for e in enriched)
+    previous_fx_rate = 1.0
+    if has_usd_positions:
+        try:
+            prev_dt = DateType.fromisoformat(previous_reference_date)
+            prev_fx = await load_usd_brl_rate_at_or_before(db, prev_dt)
+            if prev_fx is not None and prev_fx.rate > 0:
+                previous_fx_rate = float(prev_fx.rate)
+            else:
+                previous_fx_rate = await get_usd_brl_today(db)
+        except Exception:
+            previous_fx_rate = await get_usd_brl_today(db)
+
     result = []
     for at, g in sorted(groups.items()):
         target_pct = target_by_type.get(normalize_type(at))
         current_pct = (g["total_value"] / total_current * 100) if total_current else 0
         previous_group_value = 0.0
+        comparable_current_value = 0.0
         previous_has_value = False
         for position in g["positions"]:
             ticker = position["ticker"]
             previous_price = previous_prices.get(ticker)
             if previous_price is None:
                 continue
+            pos_current = position.get("current_value")
+            if pos_current is None:
+                continue
             previous_has_value = True
-            previous_group_value += float(previous_price) * float(position.get("quantity") or 0)
+            prev_price_brl = (
+                float(previous_price) * previous_fx_rate
+                if position.get("is_usd")
+                else float(previous_price)
+            )
+            previous_group_value += prev_price_brl * float(position.get("quantity") or 0)
+            comparable_current_value += float(pos_current)
 
         proventos_grupo = 0.0
         if at != RENDA_FIXA_TYPE:
@@ -900,11 +950,18 @@ async def get_portfolio_positions(db: AsyncSession, portfolio_id: int, user_id: 
             proventos_grupo = sum(float(dividends_by_ticker.get(ticker, 0.0)) for ticker in group_tickers)
 
         metrics = build_group_performance_metrics(
-            current_value=g["total_value"],
+            current_value=comparable_current_value if previous_has_value else g["total_value"],
             total_invested=g["total_invested"],
             previous_value=previous_group_value if previous_has_value else None,
             proventos_grupo=proventos_grupo,
         )
+        # rentabilidade_pct do grupo deve usar o patrimônio total do grupo (não apenas a parcela comparável)
+        if g["total_invested"] > 0:
+            group_cap = g["total_value"] - g["total_invested"]
+            metrics["rentabilidade_pct"] = round(
+                (group_cap + proventos_grupo) / g["total_invested"] * 100,
+                4,
+            )
         result.append({
             "asset_type": at,
             "label": g["label"],

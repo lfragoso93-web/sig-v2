@@ -9,6 +9,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.asset_types import normalize_b3_equity_ticker
 from app.models.asset import Asset
 from app.models.asset_dividend import AssetDividend
 from app.models.fx_rate import FxRate
@@ -19,6 +20,12 @@ from app.services.canonical_dividend_entitlement import (
     PositionMovement,
     calculate_dividend_entitlement,
     effective_entitlement_date,
+)
+from app.services.corporate_action_position_reader import (
+    load_global_corporate_actions_by_ticker,
+)
+from app.services.portfolio_corporate_fraction_settlement_service import (
+    apply_portfolio_corporate_fraction_settlements,
 )
 
 _TYPE_ALIASES: dict[str, str] = {
@@ -106,8 +113,11 @@ async def load_portfolio_dividend_entitlements(
 
     movements_by_asset: dict[tuple[str, str], list[PositionMovement]] = {}
     for transaction in transactions:
-        t_ticker = str(transaction.ticker or "").strip().upper()
         t_type = _normalize_asset_type(transaction.asset_type)
+        t_ticker = normalize_b3_equity_ticker(
+            str(transaction.ticker or "").strip().upper(),
+            t_type,
+        )
         movements_by_asset.setdefault((t_ticker, t_type), []).append(
             PositionMovement(
                 transaction_date=transaction.date,
@@ -115,6 +125,25 @@ async def load_portfolio_dividend_entitlements(
                 quantity=Decimal(str(transaction.quantity)),
             )
         )
+
+    actions_by_ticker: dict[str, tuple] = {}
+    if isinstance(db, AsyncSession) and movements_by_asset:
+        unique_tickers = sorted({ticker for ticker, _ in movements_by_asset})
+        loaded_actions = await load_global_corporate_actions_by_ticker(
+            db,
+            unique_tickers,
+        )
+        loaded_actions = await apply_portfolio_corporate_fraction_settlements(
+            db,
+            portfolio_id=portfolio_id,
+            actions_by_ticker=loaded_actions,
+        )
+        actions_by_ticker = {
+            k: tuple(
+                a for a in v if getattr(a, "component_bonus", None) is None
+            )
+            for k, v in loaded_actions.items()
+        }
 
     usd_ref_dates: list[date] = []
     for asset_dividend, asset in event_rows:
@@ -190,6 +219,7 @@ async def load_portfolio_dividend_entitlements(
                 entitlement=calculate_dividend_entitlement(
                     event,
                     movements,
+                    actions=actions_by_ticker.get(norm_ticker, ()),
                 ),
                 approved_on=asset_dividend.approved_on,
                 gross_value_per_unit=gross_value_per_unit,

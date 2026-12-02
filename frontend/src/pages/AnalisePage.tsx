@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   PieChart,
@@ -17,20 +17,26 @@ import {
   ShieldCheck,
   Coins,
   Sliders,
+  FileText,
+  ExternalLink,
+  Search,
 } from 'lucide-react'
 import { useAppStore } from '@/store/appStore'
 import { usePortfolios } from '@/hooks/usePortfolios'
+import { usePositions } from '@/hooks/usePortfolio'
 import {
   usePortfolioAnalysis,
   type ClassAnalysisDetail,
 } from '@/hooks/usePortfolioAnalysis'
 import {
   usePortfolioAiAnalysis,
+  usePortfolioClassAiAnalysis,
+  usePortfolioAssetAiAnalysis,
   useSimulateContribution,
   useAskPortfolioAi,
   type ContributionStrategy,
 } from '@/hooks/usePortfolioAiAnalysis'
-import { formatBRL } from '@/utils/format'
+import { formatBRL, fmtMoney } from '@/utils/format'
 import KpiCard from '@/components/ui/KpiCard'
 import EmptyState from '@/components/ui/EmptyState'
 
@@ -63,10 +69,60 @@ function concentrationBadge(level: string): { bg: string; text: string; label: s
 
 function PortfolioAiSection({ portfolioId }: { portfolioId: number }) {
   const navigate = useNavigate()
+  const [aiScope, setAiScope] = useState<'portfolio' | 'class' | 'asset'>('portfolio')
+  const [selectedClassType, setSelectedClassType] = useState<string>('')
+  const [selectedTicker, setSelectedTicker] = useState<string>('')
+
   const { data: aiData, isLoading, error } = usePortfolioAiAnalysis(portfolioId)
   const { data: analysisData } = usePortfolioAnalysis(portfolioId)
+  const { data: positionGroups } = usePositions(portfolioId)
   const simulateMutation = useSimulateContribution(portfolioId)
   const askMutation = useAskPortfolioAi(portfolioId)
+
+  const availableClasses = useMemo(
+    () => (analysisData?.classes ?? []).map(c => ({ asset_type: c.asset_type, label: c.label })),
+    [analysisData],
+  )
+  const availableAssets = useMemo(() => {
+    const items: Array<{ ticker: string; label: string; asset_type: string; current_value: number }> = []
+    for (const g of positionGroups ?? []) {
+      for (const p of g.positions ?? []) {
+        if ((p.quantity ?? 0) > 0) {
+          items.push({
+            ticker: p.ticker,
+            label: `${p.ticker} · ${p.asset_label || g.label}`,
+            asset_type: p.asset_type,
+            current_value: p.current_value ?? p.invested_value ?? 0,
+          })
+        }
+      }
+    }
+    return items.sort((a, b) => b.current_value - a.current_value)
+  }, [positionGroups])
+
+  const effectiveClassType =
+    selectedClassType && availableClasses.some(c => c.asset_type === selectedClassType)
+      ? selectedClassType
+      : (availableClasses[0]?.asset_type ?? '')
+  const effectiveTicker =
+    selectedTicker && availableAssets.some(a => a.ticker === selectedTicker)
+      ? selectedTicker
+      : (availableAssets[0]?.ticker ?? '')
+
+  const {
+    data: classAiData,
+    isLoading: loadingClassAi,
+  } = usePortfolioClassAiAnalysis(
+    aiScope === 'class' ? portfolioId : null,
+    aiScope === 'class' ? effectiveClassType || null : null,
+  )
+  const {
+    data: assetAiData,
+    isLoading: loadingAssetAi,
+  } = usePortfolioAssetAiAnalysis(
+    aiScope === 'asset' ? portfolioId : null,
+    aiScope === 'asset' ? effectiveTicker || null : null,
+  )
 
   const [simAmount, setSimAmount] = useState('5000')
   const [strategy, setStrategy] = useState<ContributionStrategy>('patrimonio')
@@ -85,6 +141,11 @@ function PortfolioAiSection({ portfolioId }: { portfolioId: number }) {
         setQuestionInput('')
       },
     })
+  }
+
+  const openAssetDeepDive = (ticker: string) => {
+    setSelectedTicker(ticker)
+    setAiScope('asset')
   }
 
   if (isLoading) {
@@ -117,6 +178,392 @@ function PortfolioAiSection({ portfolioId }: { portfolioId: number }) {
 
   return (
     <div className="flex flex-col gap-6">
+      {/* Seletor de Escopo da IA da Carteira Ativa */}
+      <div
+        className="rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3"
+        style={{
+          background: 'var(--color-surface)',
+          border: '1px solid var(--color-border)',
+        }}
+      >
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {(
+            [
+              { id: 'portfolio', label: 'Carteira Completa' },
+              { id: 'class', label: 'Análise por Classe' },
+              { id: 'asset', label: 'Análise por Ativo' },
+            ] as const
+          ).map(opt => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setAiScope(opt.id)}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
+              style={{
+                background: aiScope === opt.id ? 'var(--color-primary)' : 'var(--color-surface-offset)',
+                color: aiScope === opt.id ? '#fff' : 'var(--color-text-muted)',
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        {aiScope === 'class' && availableClasses.length > 0 && (
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted">Classe:</span>
+            <select
+              aria-label="Selecionar classe para análise"
+              value={effectiveClassType}
+              onChange={e => setSelectedClassType(e.target.value)}
+              className="input text-xs py-1 px-2.5"
+            >
+              {availableClasses.map(c => (
+                <option key={c.asset_type} value={c.asset_type}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {aiScope === 'asset' && availableAssets.length > 0 && (
+          <div className="flex items-center gap-2">
+            <Search size={14} className="text-muted" />
+            <select
+              aria-label="Selecionar ativo da carteira para análise"
+              value={effectiveTicker}
+              onChange={e => setSelectedTicker(e.target.value)}
+              className="input text-xs py-1 px-2.5 max-w-[260px]"
+            >
+              {availableAssets.map(a => (
+                <option key={a.ticker} value={a.ticker}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+
+      {/* MODO 2: ANÁLISE POR CLASSE DA CARTEIRA ATIVA */}
+      {aiScope === 'class' && (
+        <div className="flex flex-col gap-5">
+          {loadingClassAi ? (
+            <div className="skeleton h-52 w-full rounded-xl" />
+          ) : !classAiData ? (
+            <div className="card p-6 text-center text-xs text-muted">
+              Selecione uma classe ativa na carteira para visualizar o diagnóstico detalhado.
+            </div>
+          ) : (
+            <>
+              <div
+                className="rounded-xl p-5 flex flex-col gap-3"
+                style={{
+                  background: 'var(--color-surface)',
+                  border: '1px solid var(--color-border)',
+                  boxShadow: 'var(--shadow-sm)',
+                }}
+              >
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <Layers size={18} style={{ color: 'var(--color-primary)' }} />
+                    <h3 className="text-base font-bold" style={{ color: 'var(--color-text)' }}>
+                      Diagnóstico da Classe: {classAiData.label}
+                    </h3>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="px-2 py-0.5 rounded-full font-semibold" style={{ background: 'var(--color-surface-offset)', color: healthColor(classAiData.health_score) }}>
+                      Score {classAiData.health_score}/100
+                    </span>
+                    <span className="font-semibold">{formatBRL(classAiData.current_value)}</span>
+                    <span className="text-muted">
+                      ({classAiData.current_weight_pct.toFixed(1)}% atual
+                      {classAiData.target_weight_pct != null ? ` · meta ${classAiData.target_weight_pct.toFixed(1)}%` : ''})
+                    </span>
+                  </div>
+                </div>
+                <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text)' }}>
+                  {classAiData.executive_summary}
+                </p>
+                <div className="p-3 rounded-lg text-xs" style={{ background: 'var(--color-surface-offset)', color: 'var(--color-text-muted)' }}>
+                  <strong style={{ color: 'var(--color-text)' }}>Plano de ação: </strong>
+                  {classAiData.action_plan}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  <div className="p-3 rounded-lg" style={{ background: 'oklch(from var(--color-success) l c h / 0.06)' }}>
+                    <div className="text-xs font-semibold mb-1.5" style={{ color: 'var(--color-success)' }}>Pontos Fortes</div>
+                    <ul className="flex flex-col gap-1 text-xs text-muted">
+                      {classAiData.key_strengths.map((s, i) => <li key={i}>• {s}</li>)}
+                    </ul>
+                  </div>
+                  <div className="p-3 rounded-lg" style={{ background: 'oklch(from var(--color-warning) l c h / 0.08)' }}>
+                    <div className="text-xs font-semibold mb-1.5" style={{ color: 'var(--color-warning)' }}>Pontos de Atenção</div>
+                    <ul className="flex flex-col gap-1 text-xs text-muted">
+                      {classAiData.attention_points.map((a, i) => <li key={i}>• {a}</li>)}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+              <div className="card overflow-hidden">
+                <div className="section-card-header flex-wrap gap-2">
+                  <span className="section-card-title">Ativos em Custódia em {classAiData.label}</span>
+                  <span className="text-[11px] text-muted">{classAiData.reports_coverage_summary}</span>
+                </div>
+                <div className="section-card-body overflow-x-auto">
+                  <table className="w-full text-xs text-left min-w-[780px]">
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid var(--color-divider)' }}>
+                        <th className="py-2 px-3 text-muted font-medium">Ativo</th>
+                        <th className="py-2 px-3 text-muted font-medium text-right">Preço Atual</th>
+                        <th className="py-2 px-3 text-muted font-medium text-right">Posição (BRL)</th>
+                        <th className="py-2 px-3 text-muted font-medium text-right">Peso na Classe</th>
+                        <th className="py-2 px-3 text-muted font-medium text-right">Variação</th>
+                        <th className="py-2 px-3 text-muted font-medium">Fundamentos & Relatório</th>
+                        <th className="py-2 px-3 text-muted font-medium text-right">Ação</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {classAiData.assets.map(item => (
+                        <tr key={item.ticker} style={{ borderBottom: '1px solid var(--color-divider)' }}>
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold" style={{ color: 'var(--color-text)' }}>{item.ticker}</div>
+                            <div className="text-[10px] text-muted">{item.name}</div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {item.current_price_brl != null ? formatBRL(item.current_price_brl) : 'Sem cotação'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums font-semibold">
+                            {formatBRL(item.current_value)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {item.weight_in_class_pct.toFixed(1)}%
+                          </td>
+                          <td
+                            className="py-2.5 px-3 text-right tabular-nums font-medium"
+                            style={{
+                              color:
+                                item.variation_pct == null
+                                  ? 'var(--color-text-muted)'
+                                  : item.variation_pct >= 0
+                                    ? 'var(--color-success)'
+                                    : 'var(--color-notification)',
+                            }}
+                          >
+                            {item.variation_pct != null ? `${item.variation_pct > 0 ? '+' : ''}${item.variation_pct.toFixed(1)}%` : '—'}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex flex-wrap gap-1">
+                              {item.fundamentals_highlights.slice(0, 3).map((h, i) => (
+                                <span
+                                  key={i}
+                                  className="text-[10px] px-1.5 py-0.5 rounded"
+                                  style={{ background: 'var(--color-surface-offset)', color: 'var(--color-text-muted)' }}
+                                >
+                                  {h}
+                                </span>
+                              ))}
+                              {item.has_management_report && (
+                                <span
+                                  title={item.latest_report_title ?? 'Relatório Gerencial disponível'}
+                                  className="text-[10px] px-1.5 py-0.5 rounded font-medium inline-flex items-center gap-1"
+                                  style={{ background: 'oklch(from var(--color-primary) l c h / 0.12)', color: 'var(--color-primary)' }}
+                                >
+                                  <FileText size={10} /> Relatório CVM/B3
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => openAssetDeepDive(item.ticker)}
+                              className="text-[11px] font-semibold px-2.5 py-1 rounded-md"
+                              style={{ background: 'oklch(from var(--color-primary) l c h / 0.12)', color: 'var(--color-primary)' }}
+                            >
+                              Analisar ativo
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* MODO 3: ANÁLISE PROFUNDA POR ATIVO DA CARTEIRA ATIVA */}
+      {aiScope === 'asset' && (
+        <div className="flex flex-col gap-5">
+          {loadingAssetAi ? (
+            <div className="skeleton h-60 w-full rounded-xl" />
+          ) : !assetAiData ? (
+            <div className="card p-6 text-center text-xs text-muted">
+              Selecione um ativo da carteira ativa para ver a análise com dados do banco e relatórios gerenciais.
+            </div>
+          ) : (
+            <>
+              <div
+                className="rounded-xl p-5 flex flex-col gap-4"
+                style={{
+                  background: 'var(--color-surface)',
+                  border: '1px solid var(--color-border)',
+                  boxShadow: 'var(--shadow-sm)',
+                }}
+              >
+                <div className="flex items-start justify-between flex-wrap gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Sparkles size={18} style={{ color: 'var(--color-primary)' }} />
+                      <h3 className="text-base font-bold" style={{ color: 'var(--color-text)' }}>
+                        {assetAiData.ticker} — {assetAiData.name}
+                      </h3>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold" style={{ background: 'var(--color-surface-offset)', color: 'var(--color-text-muted)' }}>
+                        {assetAiData.asset_type}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted mt-1">{assetAiData.verdict_label}</p>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-lg font-bold tabular-nums" style={{ color: healthColor(assetAiData.score) }}>
+                      Score {assetAiData.score}/100
+                    </div>
+                    <div className="text-xs text-muted">
+                      Cotação atual:{' '}
+                      <strong>
+                        {assetAiData.position.current_price_native != null
+                          ? fmtMoney(assetAiData.position.current_price_native, assetAiData.currency)
+                          : 'Indisponível'}
+                      </strong>
+                      {assetAiData.currency === 'USD' && assetAiData.position.current_price_brl != null
+                        ? ` (${formatBRL(assetAiData.position.current_price_brl)})`
+                        : ''}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Resumo da Posição na Carteira */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                  <div className="p-2.5 rounded-lg" style={{ background: 'var(--color-surface-offset)' }}>
+                    <div className="text-[11px] text-muted">Posição Atual</div>
+                    <div className="font-bold mt-0.5">{formatBRL(assetAiData.position.current_value)}</div>
+                    <div className="text-[10px] text-muted">{assetAiData.position.quantity.toLocaleString('pt-BR', { maximumFractionDigits: 4 })} un.</div>
+                  </div>
+                  <div className="p-2.5 rounded-lg" style={{ background: 'var(--color-surface-offset)' }}>
+                    <div className="text-[11px] text-muted">PM / Resultado</div>
+                    <div className="font-bold mt-0.5">{formatBRL(assetAiData.position.average_price_brl)}</div>
+                    <div
+                      className="text-[10px] font-semibold"
+                      style={{ color: (assetAiData.position.variation_pct ?? 0) >= 0 ? 'var(--color-success)' : 'var(--color-notification)' }}
+                    >
+                      {assetAiData.position.variation_pct != null ? `${assetAiData.position.variation_pct > 0 ? '+' : ''}${assetAiData.position.variation_pct.toFixed(1)}%` : '—'}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg" style={{ background: 'var(--color-surface-offset)' }}>
+                    <div className="text-[11px] text-muted">Peso na Carteira / Classe</div>
+                    <div className="font-bold mt-0.5">
+                      {assetAiData.position.weight_in_portfolio_pct.toFixed(1)}% / {assetAiData.position.weight_in_class_pct.toFixed(1)}%
+                    </div>
+                    <div className="text-[10px] text-muted">{assetAiData.position.class_label}</div>
+                  </div>
+                  <div className="p-2.5 rounded-lg" style={{ background: 'var(--color-surface-offset)' }}>
+                    <div className="text-[11px] text-muted">Proventos Recebidos</div>
+                    <div className="font-bold mt-0.5">{formatBRL(assetAiData.position.dividends_received)}</div>
+                    <div className="text-[10px] text-muted">
+                      {assetAiData.reports_count} relatório(s) · {assetAiData.news_count} notícia(s)
+                    </div>
+                  </div>
+                </div>
+
+                {assetAiData.fundamentals_highlights.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {assetAiData.fundamentals_highlights.map((h, i) => (
+                      <span
+                        key={i}
+                        className="text-[11px] px-2.5 py-1 rounded-full font-medium"
+                        style={{ background: 'oklch(from var(--color-primary) l c h / 0.10)', color: 'var(--color-primary)' }}
+                      >
+                        {h}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-2">
+                  <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text)' }}>
+                    {assetAiData.executive_summary}
+                  </p>
+                  <div className="p-3 rounded-lg text-xs" style={{ background: 'var(--color-surface-offset)', color: 'var(--color-text-muted)' }}>
+                    <strong style={{ color: 'var(--color-text)' }}>Aderência na carteira ativa: </strong>
+                    {assetAiData.portfolio_fit_analysis}
+                  </div>
+                </div>
+
+                {/* Confronto com Relatórios Gerenciais */}
+                <div className="p-3.5 rounded-lg flex flex-col gap-2" style={{ border: '1px solid var(--color-divider)' }}>
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--color-text)' }}>
+                      <FileText size={14} style={{ color: 'var(--color-primary)' }} />
+                      Confronto com Relatórios Gerenciais & Dados de Mercado
+                    </div>
+                    {assetAiData.reports_refresh_pending && (
+                      <span className="text-[11px] text-muted">Buscando relatórios gerenciais em segundo plano...</span>
+                    )}
+                    {assetAiData.latest_report_referenced?.url && (
+                      <a
+                        href={assetAiData.latest_report_referenced.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold"
+                        style={{ color: 'var(--color-primary)' }}
+                      >
+                        Abrir documento oficial ({assetAiData.latest_report_referenced.reference_date || 'CVM/B3'})
+                        <ExternalLink size={11} />
+                      </a>
+                    )}
+                  </div>
+                  <ul className="flex flex-col gap-1.5 text-xs text-muted">
+                    {assetAiData.report_confrontation.map((line, i) => (
+                      <li key={i}>• {line}</li>
+                    ))}
+                  </ul>
+                  {assetAiData.latest_report_referenced?.excerpt_preview && (
+                    <blockquote
+                      className="text-[11px] italic p-2.5 rounded mt-1"
+                      style={{ background: 'var(--color-surface-offset)', color: 'var(--color-text-muted)' }}
+                    >
+                      “{assetAiData.latest_report_referenced.excerpt_preview}”
+                    </blockquote>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="p-3 rounded-lg" style={{ background: 'oklch(from var(--color-success) l c h / 0.06)' }}>
+                    <div className="text-xs font-semibold mb-1.5" style={{ color: 'var(--color-success)' }}>Pontos Fortes</div>
+                    <ul className="flex flex-col gap-1 text-xs text-muted">
+                      {assetAiData.strengths.map((s, i) => <li key={i}>• {s}</li>)}
+                    </ul>
+                  </div>
+                  <div className="p-3 rounded-lg" style={{ background: 'oklch(from var(--color-warning) l c h / 0.08)' }}>
+                    <div className="text-xs font-semibold mb-1.5" style={{ color: 'var(--color-warning)' }}>Pontos de Atenção</div>
+                    <ul className="flex flex-col gap-1 text-xs text-muted">
+                      {assetAiData.attention_points.map((a, i) => <li key={i}>• {a}</li>)}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* MODO 1: CARTEIRA COMPLETA */}
+      {aiScope === 'portfolio' && (
+      <div className="flex flex-col gap-6">
       {/* Executive Summary Card */}
       <div
         className="rounded-xl p-5 flex flex-col gap-4"
@@ -436,7 +883,22 @@ function PortfolioAiSection({ portfolioId }: { portfolioId: number }) {
                         >
                           <td className="py-2.5 px-3">
                             <div className="flex flex-col">
-                              <span className="font-semibold" style={{ color: 'var(--color-text)' }}>{asset.ticker}</span>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-semibold" style={{ color: 'var(--color-text)' }}>{asset.ticker}</span>
+                                <span
+                                  className="text-[9px] px-1.5 py-0.5 rounded font-semibold"
+                                  style={{
+                                    background: asset.is_held_in_portfolio
+                                      ? 'oklch(from var(--color-success) l c h / 0.12)'
+                                      : 'var(--color-surface-offset)',
+                                    color: asset.is_held_in_portfolio
+                                      ? 'var(--color-success)'
+                                      : 'var(--color-text-muted)',
+                                  }}
+                                >
+                                  {asset.is_held_in_portfolio ? 'Em carteira' : 'Catálogo'}
+                                </span>
+                              </div>
                               <span className="text-[10px] text-muted">{asset.name}</span>
                             </div>
                           </td>
@@ -446,7 +908,18 @@ function PortfolioAiSection({ portfolioId }: { portfolioId: number }) {
                             </span>
                           </td>
                           <td className="py-2.5 px-3 text-right">
-                            {asset.current_price > 0 ? formatBRL(asset.current_price) : '—'}
+                            {asset.current_price > 0 && asset.price_source !== 'unavailable' ? (
+                              <div className="flex flex-col items-end">
+                                <span>{formatBRL(asset.current_price)}</span>
+                                {asset.price_updated_at && (
+                                  <span className="text-[9px] text-muted">
+                                    {new Date(asset.price_updated_at).toLocaleDateString('pt-BR')}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[10px] text-muted">Cotação indisponível</span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 text-right font-medium">
                             {asset.suggested_quantity > 0 ? asset.suggested_quantity.toLocaleString('pt-BR', { maximumFractionDigits: 4 }) : '—'}
@@ -579,6 +1052,8 @@ function PortfolioAiSection({ portfolioId }: { portfolioId: number }) {
         </span>
         <span className="italic">{aiData.metadata.disclaimer}</span>
       </div>
+      </div>
+      )}
     </div>
   )
 }

@@ -204,7 +204,7 @@ O sistema é navegado através do prefixo `/carteira/*`, garantindo contexto de 
 
 #### Rentabilidade Avançada (`RentabilidadePage.tsx`)
 - Implementação rigorosa do método **Time-Weighted Return (TWR)**, recomendação internacional do CFA Institute (GIPS).
-- Comparações instantâneas contra CDI, Ibovespa e IPCA ao longo de janelas temporais configuráveis.
+- Comparações instantâneas contra CDI, Ibovespa e IPCA em períodos mensais (`6m`, `12m`, `24m`, `Tudo`) e visão **diária em gráfico e tabela** (`7d`, `15d`, `30d`) com benchmarks diários DB-first (`CDI` e `IBOV`, indicando `IPCA` como mensal), fluxos líquidos, proventos do dia, selos de qualidade (`Parcial`/`Estimado`) e filtro de fins de semana sem movimentação.
 - Expurgo contábil de fluxos externos de caixa para demonstrar a eficiência pura da seleção de ativos.
 
 #### Proventos e Fluxo de Caixa (`ProventosPage.tsx`)
@@ -242,13 +242,11 @@ O SGI v2 conta com arquitetura de alta performance para cargas analíticas e de 
 O SGI adota Inteligência Artificial de ponta de forma estruturada, ética e determinística, dividida em dois assistentes independentes:
 
 ### 6.1 Análise Diagnóstica de Carteira (`AnalisePage.tsx`)
-- Opera sobre um **Data Transfer Object (DTO) determinístico** gerado pelo motor contábil do backend (`AnalysisEngine`).
-- O backend calcula todas as métricas matemáticas (índice de concentração, alocação setorial, desvios da meta, exposição cambial e métricas de risco).
-- A IA sintetiza esses dados em linguagem natural na forma de um diagnóstico executivo com:
-  - Pontos fortes da carteira;
-  - Riscos identificados (ex.: sobrepeso em determinado ativo ou setor);
-  - Recomendações estratégicas de rebalanceamento.
-- **Blindagem Matemática:** A IA não realiza cálculos nem inventa números; ela interpreta a verdade contábil já calculada pelo motor interno.
+- Opera sobre um **Data Transfer Object (DTO) determinístico** gerado pelo motor contábil do backend (`AnalysisEngine`), com três escopos selecionáveis na carteira ativa:
+  - **Carteira Completa:** diagnóstico global, concentração, desvios de meta, risco-retorno e simulação de novos aportes com preços reais persistidos em `asset_prices` + FX (ou sinalização explícita de cotação indisponível);
+  - **Análise por Classe (`/ai-analysis/class/{asset_type}`):** consolidação da classe, desvios contra meta e tabela de todos os ativos da classe na carteira com fundamentos em cache e cotações reais;
+  - **Análise por Ativo (`/ai-analysis/asset/{ticker}`):** diagnóstico individual do ativo na carteira combinando posição/preço médio, séries e proventos do PostgreSQL, múltiplos fundamentalistas em cache Redis (`refresh_asset_fundamentals_daily`) e confronto com relatórios gerenciais CVM/B3 (Fundos.NET PDF para FIIs e ITR/DFP/FRE para ações/BDRs).
+- A síntese textual utiliza o cliente compartilhado `llm_synthesis_client.py` (Gemini, Groq, OpenAI, OpenRouter → fallback determinístico), configurável diretamente pelo SuperAdmin em **Configurações do Sistema → Inteligência Artificial (LLMs e API Keys)** (`LlmConfigPanel.tsx` / `/api/v1/admin/providers/llm/config`), com armazenamento criptografado (Fernet), teste de conexão e troca imediata de provedor/modelo sem reiniciar o servidor e sem nunca delegar cálculos matemáticos ou invenção de preços à IA.
 
 ### 6.2 Central de Ajuda & Assistente Documental (`HelpPage.tsx`)
 - Atua na rota `/carteira/ajuda` como copiloto de navegação e suporte operacional.

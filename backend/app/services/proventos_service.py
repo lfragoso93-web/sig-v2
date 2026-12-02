@@ -104,6 +104,7 @@ def _eligible_cash(
         item
         for item in items
         if item.entitlement.reason is EntitlementReason.ELIGIBLE
+        and item.entitlement.currency == "BRL"
         and item.event.payment_date is not None
         and item.entitlement.net_amount > 0
     ]

@@ -7,8 +7,12 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.transaction import OperationType, Transaction
+from app.models.transaction import Transaction
 from app.schemas.irpf import BemDireito
+from app.services.fixed_income_valuation_service import (
+    _load_contracts_map,
+    _open_applications_from_transactions,
+)
 from app.services.historical_position_projection_reader import (
     load_open_positions_as_of,
 )
@@ -42,11 +46,7 @@ async def _load_fixed_income_bens(
     portfolio_id: int,
     cutoff: date,
 ) -> list[BemDireito]:
-    """Preserva temporariamente o contrato legado de Renda Fixa.
-
-    Renda Fixa não pertence ao projetor genérico de posições. Esta adaptação
-    permanece isolada até o leitor histórico dedicado da classe ser composto.
-    """
+    """Lê posições abertas de Renda Fixa em ``cutoff`` pelo motor FIFO de principal."""
 
     result = await db.execute(
         select(Transaction)
@@ -56,27 +56,26 @@ async def _load_fixed_income_bens(
         )
         .order_by(Transaction.date.asc(), Transaction.id.asc())
     )
-    positions: dict[str, tuple[float, float, str]] = {}
-    for tx in result.scalars().all():
-        if normalize_type(tx.asset_type) != _RENDA_FIXA_TYPE:
+    rf_txs = [
+        tx
+        for tx in result.scalars().all()
+        if normalize_type(tx.asset_type) == _RENDA_FIXA_TYPE
+    ]
+    if not rf_txs:
+        return []
+
+    contracts_map = await _load_contracts_map(db, rf_txs)
+    applications = _open_applications_from_transactions(
+        rf_txs,
+        cutoff,
+        contracts_map=contracts_map,
+    )
+    totals_by_ticker: dict[str, float] = {}
+    for app in applications:
+        if app.remaining_principal <= 0:
             continue
-        ticker = str(tx.ticker).strip().upper()
-        quantity, total_cost, currency = positions.get(ticker, (0.0, 0.0, "BRL"))
-        tx_quantity = float(tx.quantity or 0)
-        tx_price = float(tx.price or 0)
-        tx_fees = float(tx.fees or 0)
-        if tx.operation == OperationType.buy:
-            quantity += tx_quantity
-            total_cost += tx_quantity * tx_price + tx_fees
-        elif tx.operation == OperationType.sell and quantity > 0:
-            sold = min(tx_quantity, quantity)
-            average_price = total_cost / quantity
-            quantity -= sold
-            total_cost = quantity * average_price
-        positions[ticker] = (
-            quantity,
-            total_cost,
-            str(getattr(tx, "currency", "BRL") or currency),
+        totals_by_ticker[app.key.name] = (
+            totals_by_ticker.get(app.key.name, 0.0) + float(app.remaining_principal)
         )
 
     codigo, grupo = _codigo_irpf(_RENDA_FIXA_TYPE)
@@ -87,13 +86,13 @@ async def _load_fixed_income_bens(
             asset_type=_RENDA_FIXA_TYPE,
             codigo_irpf=codigo,
             grupo_irpf=grupo,
-            quantidade=round(quantity, 6),
-            custo_medio=round(total_cost / quantity, 2),
+            quantidade=1.0,
+            custo_medio=round(total_cost, 2),
             custo_total=round(total_cost, 2),
-            moeda=currency,
+            moeda="BRL",
         )
-        for ticker, (quantity, total_cost, currency) in positions.items()
-        if quantity > 0
+        for ticker, total_cost in sorted(totals_by_ticker.items())
+        if total_cost > 0
     ]
 
 

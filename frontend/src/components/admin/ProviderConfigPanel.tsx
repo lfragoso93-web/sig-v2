@@ -74,10 +74,11 @@ export default function ProviderConfigPanel() {
   const [editRateLimit, setEditRateLimit] = useState<string>('')
   const [editApiKey, setEditApiKey] = useState('')
 
-  const { data: providers = [], isLoading, refetch } = useQuery<ProviderConfig[]>({
+  const { data: allProviders = [], isLoading, refetch } = useQuery<ProviderConfig[]>({
     queryKey: ['admin_providers'],
     queryFn: () => api.get<ProviderConfig[]>('/admin/providers').then(r => r.data),
   })
+  const providers = allProviders.filter(p => !p.capabilities.includes('llm_synthesis'))
 
   const updateMutation = useMutation({
     mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) =>

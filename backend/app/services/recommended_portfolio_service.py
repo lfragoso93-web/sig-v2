@@ -401,7 +401,7 @@ RAW_PORTFOLIOS: dict[str, dict] = {
                     {
                         "ticker": "SMAL11",
                         "name": "iShares Small Cap ETF",
-                        "asset_type": "ACAO",
+                        "asset_type": "ETF_NACIONAL",
                         "current_price": 105.00,
                         "target_weight_pct": 10.0,
                         "expected_yield_pct": 2.80,
@@ -528,49 +528,93 @@ RAW_PORTFOLIOS: dict[str, dict] = {
 
 
 async def _enrich_prices_from_db(portfolio_data: dict, db: AsyncSession | None) -> dict:
-    """Opcionalmente atualiza as cotações mais recentes do banco para os ativos conhecidos."""
+    """Atualiza cotações com preços persistidos do banco em BRL (com câmbio USD/BRL)."""
+    import copy
+    from app.services.fx_rate_reader import load_latest_usd_brl_rate
+    from app.services.treasury_catalog_service import resolve_treasury_symbol
+
+    data = copy.deepcopy(portfolio_data)
     if db is None:
-        return portfolio_data
+        return data
 
     try:
-        tickers = []
-        for c in portfolio_data.get("classes", []):
+        usd_types = {"STOCK", "ETF_INTERNACIONAL"}
+        lookup_by_asset: list[tuple[dict, str, bool]] = []
+        tickers: set[str] = set()
+
+        for c in data.get("classes", []):
             for a in c.get("assets", []):
-                t = a.get("ticker", "").strip().upper()
-                if t:
-                    tickers.append(t)
+                raw_t = str(a.get("ticker") or "").strip()
+                if not raw_t:
+                    continue
+                at = str(a.get("asset_type") or "").upper()
+                is_usd = at in usd_types
+                lookup_t = raw_t.upper()
+                if at == "TESOURO_DIRETO":
+                    try:
+                        resolved = await resolve_treasury_symbol(db, raw_t)
+                        if resolved:
+                            lookup_t = resolved.strip().upper()
+                    except Exception:
+                        pass
+                tickers.add(lookup_t)
+                lookup_by_asset.append((a, lookup_t, is_usd))
 
         if not tickers:
-            return portfolio_data
+            return data
 
-        # Busca os ativos cadastrados
         assets_res = await db.execute(
-            select(Asset).where(Asset.ticker.in_(tickers))
+            select(Asset).where(Asset.ticker.in_(sorted(tickers)))
         )
-        assets_map = {a.ticker.upper(): a.id for a in assets_res.scalars().all()}
-
+        assets_map = {
+            str(asset.ticker).strip().upper(): asset
+            for asset in assets_res.scalars().all()
+        }
         if not assets_map:
-            return portfolio_data
+            return data
 
-        # Para cada ativo encontrado, busca o preço mais recente
-        for c in portfolio_data.get("classes", []):
-            for a in c.get("assets", []):
-                t = a.get("ticker", "").strip().upper()
-                asset_id = assets_map.get(t)
-                if asset_id:
-                    price_res = await db.execute(
-                        select(AssetPrice)
-                        .where(AssetPrice.asset_id == asset_id)
-                        .order_by(desc(AssetPrice.timestamp))
-                        .limit(1)
-                    )
-                    latest_price = price_res.scalar_one_or_none()
-                    if latest_price and latest_price.close > 0:
-                        a["current_price"] = round(float(latest_price.close), 2)
+        fx_rate = 1.0
+        if any(is_usd for _, _, is_usd in lookup_by_asset):
+            persisted_fx = await load_latest_usd_brl_rate(db)
+            if persisted_fx is not None and persisted_fx.rate > 0:
+                fx_rate = float(persisted_fx.rate)
+
+        missing_last_price_ids = [
+            asset.id
+            for asset in assets_map.values()
+            if asset.last_price is None or float(asset.last_price) <= 0
+        ]
+        latest_close_by_id: dict[int, float] = {}
+        if missing_last_price_ids:
+            for asset_id in missing_last_price_ids:
+                price_res = await db.execute(
+                    select(AssetPrice)
+                    .where(AssetPrice.asset_id == asset_id)
+                    .order_by(desc(AssetPrice.timestamp))
+                    .limit(1)
+                )
+                latest_price = price_res.scalar_one_or_none()
+                if latest_price and latest_price.close and float(latest_price.close) > 0:
+                    latest_close_by_id[asset_id] = float(latest_price.close)
+
+        for asset_dict, lookup_t, is_usd in lookup_by_asset:
+            db_asset = assets_map.get(lookup_t)
+            if db_asset is None:
+                continue
+            raw_price = (
+                float(db_asset.last_price)
+                if db_asset.last_price is not None and float(db_asset.last_price) > 0
+                else latest_close_by_id.get(db_asset.id)
+            )
+            if raw_price is None or raw_price <= 0:
+                continue
+            asset_currency = str(getattr(db_asset, "currency", "BRL") or "BRL").upper()
+            price_brl = raw_price * fx_rate if (is_usd or asset_currency == "USD") else raw_price
+            asset_dict["current_price"] = round(price_brl, 2)
     except Exception as exc:
         logger.warning("[RecommendedPortfolio] Erro ao enriquecer preços do banco: %s", exc)
 
-    return portfolio_data
+    return data
 
 
 class RecommendedPortfolioService:

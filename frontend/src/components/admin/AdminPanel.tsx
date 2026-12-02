@@ -19,6 +19,7 @@ import PasswordInput from '@/components/ui/PasswordInput'
 import AuditLogsPanel from '@/components/admin/AuditLogsPanel'
 import BackupPanel from '@/components/admin/BackupPanel'
 import ProviderConfigPanel from '@/components/admin/ProviderConfigPanel'
+import LlmConfigPanel from '@/components/admin/LlmConfigPanel'
 import BootstrapPanel from '@/components/admin/BootstrapPanel'
 import ScheduledJobsPanel from '@/components/admin/ScheduledJobsPanel'
 import { isStrongPassword } from '@/utils/passwordPolicy'
@@ -827,6 +828,16 @@ function ConfigsSection() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2.5">
+        <div className="flex items-center gap-2">
+          <Settings size={14} style={{ color: 'var(--color-primary)' }} />
+          <span className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-muted)' }}>
+            Inteligência Artificial (LLMs e API Keys)
+          </span>
+        </div>
+        <LlmConfigPanel />
+      </div>
+
+      <div className="flex flex-col gap-2.5 pt-3" style={{ borderTop: '1px solid var(--color-divider)' }}>
         <div className="flex items-center gap-2">
           <Settings size={14} style={{ color: 'var(--color-primary)' }} />
           <span className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-muted)' }}>

@@ -75,7 +75,7 @@ export interface RentabilidadeClasse {
 
 export interface BenchmarkAvailability {
   available: boolean
-  status: 'available' | 'awaiting_persisted_history'
+  status: 'available' | 'awaiting_persisted_history' | 'monthly_only'
 }
 
 export interface MonthlyBenchmarkPoint {
@@ -93,6 +93,21 @@ export interface MonthlyBenchmarkResponse {
   points: MonthlyBenchmarkPoint[]
 }
 
+export interface DailyBenchmarkPoint {
+  date: string
+  ibov_daily_pct: number | null
+  cdi_daily_pct: number | null
+  ipca_daily_pct: number | null
+}
+
+export interface DailyBenchmarkResponse {
+  source: 'persisted_benchmark_history'
+  start_date: string | null
+  end_date: string
+  availability: Record<'IBOV' | 'CDI' | 'IPCA', BenchmarkAvailability>
+  points: DailyBenchmarkPoint[]
+}
+
 export const rentabilidadeService = {
   getKpis: (portfolioId: number) =>
     api.get<RentabilidadeKpis>(`/portfolios/${portfolioId}/rentabilidade/kpis`).then(r => r.data),
@@ -107,6 +122,13 @@ export const rentabilidadeService = {
     api
       .get<MonthlyBenchmarkResponse>(`/portfolios/${portfolioId}/rentabilidade/benchmarks/monthly`, {
         params: { months },
+      })
+      .then(r => r.data),
+
+  getDailyBenchmarks: (portfolioId: number, days: number) =>
+    api
+      .get<DailyBenchmarkResponse>(`/portfolios/${portfolioId}/rentabilidade/benchmarks/daily`, {
+        params: { days },
       })
       .then(r => r.data),
 }

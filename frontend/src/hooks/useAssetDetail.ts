@@ -14,6 +14,7 @@ export interface AssetDetail {
   last_price: number | null
   last_price_updated_at: string | null
   current_price: number | null
+  currency?: string
   price_history: PricePoint[]
 }
 

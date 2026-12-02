@@ -7,11 +7,11 @@ substituídos pelos respectivos motores dedicados antes do retorno.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.asset_types import DEDICATED_PRICE_TYPES, NO_QUOTE_TYPES
@@ -26,7 +26,11 @@ from app.services.fixed_income_valuation_service import (
     _is_buy,
     _is_sell,
 )
-from app.services.fx_rate_reader import load_usd_brl_rate_at_or_before
+from app.services.fx_rate_reader import (
+    is_usd_transaction,
+    load_transaction_usd_fx_rates,
+    load_usd_brl_rate_at_or_before,
+)
 from app.services.lifecycle_aware_price_service import get_prices_at_date_with_lifecycle
 from app.services.portfolio_position_state_service import build_positions_at
 from app.services.treasury_catalog_service import resolve_treasury_symbol
@@ -140,10 +144,18 @@ async def _base_totals_without_dedicated_lookup(
     portfolio_id: int,
     target_date: date,
     positions: dict | None = None,
+    transactions: list[Transaction] | None = None,
+    fx_rates_by_date: Mapping[date, Decimal] | None = None,
 ) -> dict:
     """Replica a base patrimonial sem consultar preços para classes dedicadas."""
     if positions is None:
-        positions = await build_positions_at(db, portfolio_id, target_date)
+        positions = await build_positions_at(
+            db,
+            portfolio_id,
+            target_date,
+            transactions=transactions,
+            fx_rates_by_date=fx_rates_by_date,
+        )
     if not positions:
         return {
             "market_value": _ZERO,
@@ -158,6 +170,7 @@ async def _base_totals_without_dedicated_lookup(
             "pre_listing_assets": 0,
             "real_price_gaps": 0,
             "market_value_by_class": {},
+            "fixed_income_base_realized_pnl": _ZERO,
         }
 
     tickers = list(positions)
@@ -209,47 +222,82 @@ async def _base_totals_without_dedicated_lookup(
     market_value_by_class: dict[str, Decimal] = defaultdict(lambda: _ZERO)
     cost_basis = _ZERO
     realized_pnl = _ZERO
+    fixed_income_base_realized_pnl = _ZERO
     for ticker, state in positions.items():
         current_type = effective_types[ticker]
         average_price = _average_price_from_state(state)
         if state.qty <= 0:
-            close = _ZERO
+            close_brl = _ZERO
         elif current_type in _NON_MARKET_TYPES or ticker.upper() in pre_listing:
-            close = average_price
+            # average_price já está em BRL (state.cost / state.qty); não multiplicar novamente por fx_snapshot.
+            close_brl = average_price
         else:
             close = Decimal(str(prices[ticker.upper()]))
-        close_brl = close * fx_snapshot if state.is_usd else close
+            close_brl = close * fx_snapshot if state.is_usd else close
         position_value = state.qty * close_brl
         market_value += position_value
         market_value_by_class[current_type.value] += position_value
         cost_basis += state.cost
         realized_pnl += state.realized_pnl
+        if current_type == AssetType.RENDA_FIXA:
+            fixed_income_base_realized_pnl += state.realized_pnl
 
-    invested_result = await db.execute(
-        select(
-            func.sum(
-                case(
-                    (
-                        Transaction.operation == OperationType.buy,
-                        Transaction.price
-                        * func.coalesce(Transaction.fx_rate, 1.0)
-                        * Transaction.quantity
-                        + func.coalesce(Transaction.fees, 0)
-                        * func.coalesce(Transaction.fx_rate, 1.0),
-                    ),
-                    else_=-(
-                        Transaction.price
-                        * func.coalesce(Transaction.fx_rate, 1.0)
-                        * Transaction.quantity
-                    ),
-                )
-            )
-        ).where(
-            Transaction.portfolio_id == portfolio_id,
-            Transaction.date <= target_date,
+    if transactions is not None:
+        resolved_fx = (
+            fx_rates_by_date
+            if fx_rates_by_date is not None
+            else await load_transaction_usd_fx_rates(db, transactions)
         )
-    )
-    invested_total = Decimal(str(invested_result.scalar_one() or 0))
+        invested_total = _ZERO
+        for tx in transactions:
+            if tx.date > target_date:
+                continue
+            tx_fx = Decimal("1")
+            if is_usd_transaction(tx):
+                saved = getattr(tx, "fx_rate", None)
+                if saved is not None and Decimal(str(saved)) > 0:
+                    tx_fx = Decimal(str(saved))
+                elif tx.date in resolved_fx and resolved_fx[tx.date] > 0:
+                    tx_fx = resolved_fx[tx.date]
+            qty = Decimal(str(tx.quantity or 0))
+            price = Decimal(str(tx.price or 0))
+            fees = Decimal(str(tx.fees or 0))
+            if tx.operation == OperationType.buy:
+                invested_total += (qty * price + fees) * tx_fx
+            else:
+                invested_total -= (qty * price - fees) * tx_fx
+    else:
+        tx_rows_result = await db.execute(
+            select(Transaction).where(
+                Transaction.portfolio_id == portfolio_id,
+                Transaction.date <= target_date,
+            )
+        )
+        if not hasattr(tx_rows_result, "scalars"):
+            invested_total = Decimal(str(tx_rows_result.scalar_one() or 0))
+        else:
+            loaded_txs = list(tx_rows_result.scalars().all())
+            resolved_fx = (
+                fx_rates_by_date
+                if fx_rates_by_date is not None
+                else await load_transaction_usd_fx_rates(db, loaded_txs)
+            )
+            invested_total = _ZERO
+            for tx in loaded_txs:
+                tx_fx = Decimal("1")
+                if is_usd_transaction(tx):
+                    saved = getattr(tx, "fx_rate", None)
+                    if saved is not None and Decimal(str(saved)) > 0:
+                        tx_fx = Decimal(str(saved))
+                    elif tx.date in resolved_fx and resolved_fx[tx.date] > 0:
+                        tx_fx = resolved_fx[tx.date]
+                qty = Decimal(str(tx.quantity or 0))
+                price = Decimal(str(tx.price or 0))
+                fees = Decimal(str(tx.fees or 0))
+                if tx.operation == OperationType.buy:
+                    invested_total += (qty * price + fees) * tx_fx
+                else:
+                    invested_total -= (qty * price - fees) * tx_fx
     unrealized_pnl = market_value - cost_basis
     total_pnl = realized_pnl + unrealized_pnl
     return_base = cost_basis + max(realized_pnl, _ZERO)
@@ -277,6 +325,7 @@ async def _base_totals_without_dedicated_lookup(
         "market_value_by_class": {
             key: value.quantize(_MONEY) for key, value in market_value_by_class.items()
         },
+        "fixed_income_base_realized_pnl": fixed_income_base_realized_pnl.quantize(_MONEY),
     }
 
 
@@ -400,14 +449,23 @@ async def calculate_canonical_portfolio_totals(
     transactions: list[Transaction] | None = None,
     treasury_symbol_cache: dict[str, str | None] | None = None,
     treasury_ticker_cache: dict[str, str] | None = None,
+    fx_rates_by_date: Mapping[date, Decimal] | None = None,
 ) -> dict:
     """Retorna totais de mercado corrigidos por Renda Fixa e Tesouro."""
-    positions = await build_positions_at(db, portfolio_id, target_date)
+    positions = await build_positions_at(
+        db,
+        portfolio_id,
+        target_date,
+        transactions=transactions,
+        fx_rates_by_date=fx_rates_by_date,
+    )
     totals = await _base_totals_without_dedicated_lookup(
         db,
         portfolio_id,
         target_date,
         positions=positions,
+        transactions=transactions,
+        fx_rates_by_date=fx_rates_by_date,
     )
     fixed_income = await _fixed_income_totals_at_date(
         db,
@@ -437,7 +495,10 @@ async def calculate_canonical_portfolio_totals(
     )
     cost_basis = Decimal(str(totals["cost_basis"])) + fixed_income_cost_correction
     unrealized_pnl = market_value - cost_basis
-    realized_pnl = Decimal(str(totals["realized_pnl"])) - fixed_income_cost_correction
+    fixed_income_base_realized = Decimal(
+        str(totals.get("fixed_income_base_realized_pnl", _ZERO))
+    )
+    realized_pnl = Decimal(str(totals["realized_pnl"])) - fixed_income_base_realized
     total_pnl = realized_pnl + unrealized_pnl
     invested_total = Decimal(str(totals["invested_total"]))
 

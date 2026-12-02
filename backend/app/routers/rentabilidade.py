@@ -16,9 +16,10 @@ from app.core.access_context import PortfolioAccessContext
 from app.core.database import get_db
 from app.core.auth import get_current_user
 from app.models.user import User
-from app.schemas.rentabilidade import RentabilidadeKpisResponse
+from app.schemas.rentabilidade import DailyBenchmarkResponse, RentabilidadeKpisResponse
 from app.services.portfolio_performance_access_service import (
     READ_PORTFOLIO_RENTABILIDADE,
+    get_authorized_daily_benchmarks,
     get_authorized_monthly_benchmarks,
     get_authorized_rentabilidade_assets,
     get_authorized_rentabilidade_classes,
@@ -89,6 +90,22 @@ async def rentabilidade_benchmarks_monthly(
     """Retornos mensais de benchmarks lidos exclusivamente do banco."""
     return await get_authorized_monthly_benchmarks(
         db, _access_context(portfolio_id, current_user), months=months
+    )
+
+
+@router.get(
+    "/{portfolio_id}/rentabilidade/benchmarks/daily",
+    response_model=DailyBenchmarkResponse,
+)
+async def rentabilidade_benchmarks_daily(
+    portfolio_id: int,
+    days: int = Query(default=30, ge=0, le=3650),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Retornos diários de CDI e IBOV lidos exclusivamente do banco."""
+    return await get_authorized_daily_benchmarks(
+        db, _access_context(portfolio_id, current_user), days=days
     )
 
 

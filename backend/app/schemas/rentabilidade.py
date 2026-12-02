@@ -33,3 +33,29 @@ class RentabilidadeKpisResponse(BaseModel):
     has_partial_prices: bool
     price_coverage_pct: float
     performance_source: Literal["portfolio_snapshot_twr", "unavailable"]
+
+
+class BenchmarkAvailabilityItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    available: bool
+    status: str
+
+
+class DailyBenchmarkPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    date: str
+    ibov_daily_pct: float | None = None
+    cdi_daily_pct: float | None = None
+    ipca_daily_pct: float | None = None
+
+
+class DailyBenchmarkResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: Literal["persisted_benchmark_history"]
+    start_date: str | None
+    end_date: str
+    availability: dict[str, BenchmarkAvailabilityItem]
+    points: list[DailyBenchmarkPoint]

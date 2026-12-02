@@ -71,8 +71,12 @@ frontend/
 ## 3. Funcionalidades de Destaque
 
 ### 3.1 Motor de Análise e Camada de IA (`AnalisePage.tsx`)
-- Implementa a interface corporativa de diagnóstico patrimonial integrando o motor determinístico de análise (#360) e os insights explicativos de Inteligência Artificial (#361).
-- Exibe métricas de diversificação, concentração de ativos, risco-retorno versus benchmarks e sínteses executivas em linguagem natural sem delegar cálculos matemáticos à IA.
+- Implementa a interface corporativa de diagnóstico patrimonial integrando o motor determinístico de análise (#360) e os insights explicativos de Inteligência Artificial (#361) em três escopos: **Carteira Completa**, **Análise por Classe** e **Análise por Ativo**.
+- Exibe métricas de diversificação, concentração de ativos, risco-retorno versus benchmarks, simulações de aporte com cotações reais do banco (ou badge explícito de cotação indisponível), múltiplos fundamentalistas em cache e confronto com relatórios gerenciais CVM/B3 (Fundos.NET PDF e ITR/DFP/FRE) sem delegar cálculos matemáticos à IA.
+- **Gestão Administrativa de LLMs (`LlmConfigPanel.tsx` em `AdminPanel.tsx`):** Em *Configurações do Sistema*, o SuperAdmin visualiza os provedores LLM disponíveis (Gemini, Groq, OpenAI, OpenRouter ou Somente Determinístico), escolhe o provedor/modelo ativo, abre a caixa inline para inserir/remover a API Key criptografada e testa a conexão em tempo real.
+
+### 3.1.1 Rentabilidade Diária e Mensal (`RentabilidadePage.tsx` e `RentabilidadeChart.tsx`)
+- Suporta janelas diárias (`7d`, `15d`, `30d`) com gráfico e tabela diária comparativa contra CDI e IBOV (indicando IPCA como mensal), aportes/resgates líquidos, proventos do dia, badges de qualidade (`Parcial`/`Estimado`) e filtro para ocultar fins de semana sem movimentação, preservando integralmente as janelas mensais (`6m`, `12m`, `24m`, `all`).
 
 ### 3.2 Gaveta Consolidada de Detalhe do Ativo (`AssetDetailDrawer.tsx`)
 - Drawer lateral completo para visualização aprofundada de qualquer ativo sob custódia (#58 / #351).

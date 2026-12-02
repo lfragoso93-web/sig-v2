@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from collections.abc import Mapping
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Iterable
@@ -19,6 +20,7 @@ from app.core.asset_types import DEDICATED_PRICE_TYPES, NO_QUOTE_TYPES
 from app.models.asset import AssetType
 from app.models.portfolio_snapshot import PortfolioSnapshot
 from app.models.transaction import OperationType, Transaction
+from app.services.fx_rate_reader import is_usd_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +36,22 @@ def decimal_value(value: object) -> Decimal:
     return Decimal(str(value or 0))
 
 
-def _operation_value_brl(tx: Transaction) -> tuple[Decimal, Decimal, Decimal]:
-    fx_rate = decimal_value(getattr(tx, "fx_rate", None) or 1)
+def _operation_value_brl(
+    tx: Transaction,
+    fx_rates_by_date: Mapping[date, Decimal] | None = None,
+) -> tuple[Decimal, Decimal, Decimal]:
+    saved = getattr(tx, "fx_rate", None)
+    if saved is not None and decimal_value(saved) > _ZERO:
+        fx_rate = decimal_value(saved)
+    elif (
+        is_usd_transaction(tx)
+        and fx_rates_by_date is not None
+        and tx.date in fx_rates_by_date
+        and decimal_value(fx_rates_by_date[tx.date]) > _ZERO
+    ):
+        fx_rate = decimal_value(fx_rates_by_date[tx.date])
+    else:
+        fx_rate = Decimal("1")
     quantity = decimal_value(tx.quantity)
     price = decimal_value(tx.price) * fx_rate
     fees = decimal_value(tx.fees) * fx_rate
@@ -88,6 +104,8 @@ def build_open_quote_requirements(
 def calculate_transaction_components(
     transactions: Iterable[Transaction],
     target_date: date,
+    *,
+    fx_rates_by_date: Mapping[date, Decimal] | None = None,
 ) -> tuple[Decimal, Decimal]:
     """Calcula ganho realizado acumulado e fluxo externo líquido do dia."""
     states: dict[str, tuple[Decimal, Decimal]] = {}
@@ -99,7 +117,10 @@ def calculate_transaction_components(
             break
 
         ticker = str(tx.ticker).upper()
-        quantity, price, fees = _operation_value_brl(tx)
+        quantity, price, fees = _operation_value_brl(
+            tx,
+            fx_rates_by_date=fx_rates_by_date,
+        )
         held_quantity, held_cost = states.get(ticker, (_ZERO, _ZERO))
         technical = _is_technical_transaction(tx)
 

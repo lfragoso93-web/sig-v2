@@ -26,6 +26,10 @@ class ProviderId(StrEnum):
     ALPHA_VANTAGE = "alpha_vantage"
     FINNHUB = "finnhub"
     TIINGO = "tiingo"
+    GEMINI = "gemini"
+    GROQ = "groq"
+    OPENAI = "openai"
+    OPENROUTER = "openrouter"
 
 
 class ProviderCapability(StrEnum):
@@ -37,6 +41,7 @@ class ProviderCapability(StrEnum):
     BENCHMARK_RATES = "benchmark_rates"
     TREASURY_BONDS = "treasury_bonds"
     FX_RATES = "fx_rates"
+    LLM_SYNTHESIS = "llm_synthesis"
 
 
 @dataclass(frozen=True)
@@ -226,6 +231,129 @@ PROVIDER_REGISTRY: dict[ProviderId, ProviderDefinition] = {
         doc_url="https://api.tiingo.com/documentation",
         probe_endpoint_path="/tiingo/daily/aapl",
     ),
+    ProviderId.GEMINI: ProviderDefinition(
+        id=ProviderId.GEMINI,
+        display_name="Google Gemini",
+        description=(
+            "Google AI Studio (Gemini 2.5 Flash — plano gratuito disponível) "
+            "para análise executiva da carteira, ativos e central de ajuda."
+        ),
+        capabilities=(ProviderCapability.LLM_SYNTHESIS,),
+        default_base_url="https://generativelanguage.googleapis.com",
+        requires_auth=True,
+        env_key_var="GEMINI_API_KEY",
+        is_official_authority=False,
+        default_timeout_seconds=20,
+        default_priority=50,
+        doc_url="https://aistudio.google.com/apikey",
+        probe_endpoint_path="/v1beta/models",
+    ),
+    ProviderId.GROQ: ProviderDefinition(
+        id=ProviderId.GROQ,
+        display_name="Groq (Llama 3.3)",
+        description=(
+            "Groq Cloud (Llama 3.3 70B — plano gratuito disponível e baixa latência) "
+            "para análise executiva da carteira, ativos e central de ajuda."
+        ),
+        capabilities=(ProviderCapability.LLM_SYNTHESIS,),
+        default_base_url="https://api.groq.com/openai/v1",
+        requires_auth=True,
+        env_key_var="GROQ_API_KEY",
+        is_official_authority=False,
+        default_timeout_seconds=20,
+        default_priority=51,
+        doc_url="https://console.groq.com/keys",
+        probe_endpoint_path="/models",
+    ),
+    ProviderId.OPENAI: ProviderDefinition(
+        id=ProviderId.OPENAI,
+        display_name="OpenAI (GPT)",
+        description=(
+            "OpenAI API (GPT-4o mini / GPT-4.1 mini — cobrança por uso) "
+            "para síntese analítica da carteira, ativos e central de ajuda."
+        ),
+        capabilities=(ProviderCapability.LLM_SYNTHESIS,),
+        default_base_url="https://api.openai.com/v1",
+        requires_auth=True,
+        env_key_var="OPENAI_API_KEY",
+        is_official_authority=False,
+        default_timeout_seconds=20,
+        default_priority=52,
+        doc_url="https://platform.openai.com/api-keys",
+        probe_endpoint_path="/models",
+    ),
+    ProviderId.OPENROUTER: ProviderDefinition(
+        id=ProviderId.OPENROUTER,
+        display_name="OpenRouter",
+        description=(
+            "Gateway unificado com modelos gratuitos e pagos (Llama, Gemini, DeepSeek) "
+            "compatível com API OpenAI."
+        ),
+        capabilities=(ProviderCapability.LLM_SYNTHESIS,),
+        default_base_url="https://openrouter.ai/api/v1",
+        requires_auth=True,
+        env_key_var="OPENROUTER_API_KEY",
+        is_official_authority=False,
+        default_timeout_seconds=25,
+        default_priority=53,
+        doc_url="https://openrouter.ai/keys",
+        probe_endpoint_path="/models",
+    ),
+}
+
+LLM_PROVIDER_IDS: tuple[ProviderId, ...] = (
+    ProviderId.GEMINI,
+    ProviderId.GROQ,
+    ProviderId.OPENAI,
+    ProviderId.OPENROUTER,
+)
+
+VALID_ACTIVE_LLM_PROVIDERS: frozenset[str] = frozenset(
+    {"auto", "deterministic", *(p.value for p in LLM_PROVIDER_IDS)}
+)
+
+LLM_PROVIDER_METADATA: dict[ProviderId, dict[str, object]] = {
+    ProviderId.GEMINI: {
+        "pricing_tier": "free_tier",
+        "env_model_var": "GEMINI_MODEL",
+        "default_model": "gemini-2.5-flash",
+        "available_models": [
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-pro",
+        ],
+    },
+    ProviderId.GROQ: {
+        "pricing_tier": "free_tier",
+        "env_model_var": "GROQ_MODEL",
+        "default_model": "llama-3.3-70b-versatile",
+        "available_models": [
+            "llama-3.3-70b-versatile",
+            "llama-3.1-8b-instant",
+            "openai/gpt-oss-120b",
+        ],
+    },
+    ProviderId.OPENAI: {
+        "pricing_tier": "paid",
+        "env_model_var": "OPENAI_MODEL",
+        "default_model": "gpt-4o-mini",
+        "available_models": [
+            "gpt-4o-mini",
+            "gpt-4.1-mini",
+            "gpt-4o",
+        ],
+    },
+    ProviderId.OPENROUTER: {
+        "pricing_tier": "free_tier",
+        "env_model_var": "OPENROUTER_MODEL",
+        "default_model": "meta-llama/llama-3.3-70b-instruct:free",
+        "available_models": [
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "google/gemini-2.0-flash-exp:free",
+            "deepseek/deepseek-chat-v3-0324:free",
+            "openai/gpt-4o-mini",
+        ],
+    },
 }
 
 
@@ -272,6 +400,9 @@ def mask_secret(secret: str | None) -> str | None:
 
 
 _RUNTIME_KEY_OVERRIDES: dict[ProviderId, str] = {}
+_RUNTIME_ENABLED_OVERRIDES: dict[ProviderId, bool] = {}
+_RUNTIME_LLM_MODEL_OVERRIDES: dict[ProviderId, str] = {}
+_RUNTIME_ACTIVE_LLM_PROVIDER: str = "auto"
 
 
 def set_runtime_provider_key_override(
@@ -287,9 +418,68 @@ def set_runtime_provider_key_override(
         _RUNTIME_KEY_OVERRIDES.pop(pid, None)
 
 
+def set_runtime_provider_enabled_override(
+    provider_id: ProviderId | str,
+    is_enabled: bool | None,
+) -> None:
+    """Atualiza ou remove o estado habilitado em memória de um provedor."""
+    pid = ProviderId(provider_id)
+    if is_enabled is None:
+        _RUNTIME_ENABLED_OVERRIDES.pop(pid, None)
+    else:
+        _RUNTIME_ENABLED_OVERRIDES[pid] = bool(is_enabled)
+
+
+def is_runtime_provider_enabled(provider_id: ProviderId | str) -> bool:
+    pid = ProviderId(provider_id)
+    return _RUNTIME_ENABLED_OVERRIDES.get(pid, True)
+
+
+def set_runtime_llm_model_override(
+    provider_id: ProviderId | str,
+    model: str | None,
+) -> None:
+    pid = ProviderId(provider_id)
+    cleaned = model.strip() if model else ""
+    if cleaned:
+        _RUNTIME_LLM_MODEL_OVERRIDES[pid] = cleaned
+    else:
+        _RUNTIME_LLM_MODEL_OVERRIDES.pop(pid, None)
+
+
+def get_runtime_llm_model(provider_id: ProviderId | str) -> str:
+    pid = ProviderId(provider_id)
+    override = _RUNTIME_LLM_MODEL_OVERRIDES.get(pid)
+    if override:
+        return override
+    meta = LLM_PROVIDER_METADATA.get(pid, {})
+    env_var = str(meta.get("env_model_var") or "")
+    env_val = getattr(settings, env_var, None) if env_var else None
+    if env_val and str(env_val).strip():
+        return str(env_val).strip()
+    return str(meta.get("default_model") or "")
+
+
+def set_runtime_active_llm_provider(provider: str | None) -> None:
+    global _RUNTIME_ACTIVE_LLM_PROVIDER
+    cleaned = (provider or "auto").strip().lower()
+    if cleaned in VALID_ACTIVE_LLM_PROVIDERS:
+        _RUNTIME_ACTIVE_LLM_PROVIDER = cleaned
+    else:
+        _RUNTIME_ACTIVE_LLM_PROVIDER = "auto"
+
+
+def get_runtime_active_llm_provider() -> str:
+    return _RUNTIME_ACTIVE_LLM_PROVIDER
+
+
 def clear_runtime_provider_key_overrides() -> None:
-    """Limpa todos os overrides em mem?ria (uso em testes/reload)."""
+    """Limpa todos os overrides em memória (uso em testes/reload)."""
+    global _RUNTIME_ACTIVE_LLM_PROVIDER
     _RUNTIME_KEY_OVERRIDES.clear()
+    _RUNTIME_ENABLED_OVERRIDES.clear()
+    _RUNTIME_LLM_MODEL_OVERRIDES.clear()
+    _RUNTIME_ACTIVE_LLM_PROVIDER = "auto"
 
 
 def get_runtime_provider_key(provider_id: ProviderId | str) -> str | None:

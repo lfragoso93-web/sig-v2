@@ -32,7 +32,10 @@ def _asset_type_value(value: object) -> str:
     return str(getattr(value, "value", value) or "").upper()
 
 
-def _movement_from_transaction(tx: Transaction) -> PositionMovement:
+def _movement_from_transaction(
+    tx: Transaction,
+    fx_rates_by_date: Mapping[date, Decimal] | None = None,
+) -> PositionMovement:
     asset_type = _asset_type_value(tx.asset_type)
     is_usd = (
         str(getattr(tx, "currency", "BRL") or "BRL").upper() == "USD"
@@ -40,8 +43,13 @@ def _movement_from_transaction(tx: Transaction) -> PositionMovement:
     )
     fx_rate = Decimal(1)
     saved_rate = getattr(tx, "fx_rate", None)
-    if is_usd and saved_rate is not None and Decimal(str(saved_rate)) > 0:
-        fx_rate = Decimal(str(saved_rate))
+    if is_usd:
+        if saved_rate is not None and Decimal(str(saved_rate)) > 0:
+            fx_rate = Decimal(str(saved_rate))
+        elif fx_rates_by_date is not None and tx.date in fx_rates_by_date:
+            resolved = Decimal(str(fx_rates_by_date[tx.date]))
+            if resolved > 0:
+                fx_rate = resolved
 
     price = Decimal(str(tx.price or 0))
     fees = Decimal(str(tx.fees or 0))
@@ -74,6 +82,7 @@ def project_transaction_timelines(
     transactions: Iterable[Transaction],
     actions_by_ticker: Mapping[str, Sequence[NormalizedCorporateAction]],
     target_date: date,
+    fx_rates_by_date: Mapping[date, Decimal] | None = None,
 ) -> dict[str, tuple[PositionTimelineProjection, str, bool]]:
     """Projeta todas as linhas temporais, inclusive posições já encerradas."""
 
@@ -88,7 +97,9 @@ def project_transaction_timelines(
             str(getattr(tx, "currency", "BRL") or "BRL").upper() == "USD"
             or asset_type in _USD_ASSET_TYPES
         )
-        movements_by_ticker[ticker].append(_movement_from_transaction(tx))
+        movements_by_ticker[ticker].append(
+            _movement_from_transaction(tx, fx_rates_by_date=fx_rates_by_date)
+        )
         metadata[ticker] = (asset_type, is_usd)
 
     bonus_cash_rights = expand_component_bonus_movements(
@@ -175,6 +186,7 @@ def project_snapshot_positions(
     target_date: date,
     include_pending_fractions: bool = False,
     include_corporate_action_cash_flows: bool = False,
+    fx_rates_by_date: Mapping[date, Decimal] | None = None,
 ) -> dict[str, tuple[PositionTimelineProjection, str, bool]]:
     """Projeta posições abertas e, opcionalmente, pendências ou fluxos liquidados."""
 
@@ -182,6 +194,7 @@ def project_snapshot_positions(
         transactions=transactions,
         actions_by_ticker=actions_by_ticker,
         target_date=target_date,
+        fx_rates_by_date=fx_rates_by_date,
     )
     return {
         ticker: item

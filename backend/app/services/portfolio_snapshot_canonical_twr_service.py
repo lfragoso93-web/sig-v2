@@ -18,6 +18,7 @@ from app.services.canonical_dividend_entitlement_reader import (
     load_portfolio_dividend_entitlements,
 )
 from app.services.fixed_income_valuation_service import IncompleteBenchmarkCoverageError
+from app.services.fx_rate_reader import load_transaction_usd_fx_rates
 from app.services.portfolio_canonical_valuation_service import (
     calculate_canonical_portfolio_totals,
 )
@@ -81,12 +82,15 @@ async def backfill_canonical_snapshots_with_returns(
     dividends_day_map, dividends_accumulated_map = group_received_entitlements_by_day(
         await load_portfolio_dividend_entitlements(db, portfolio_id)
     )
+    fx_rates_by_date = await load_transaction_usd_fx_rates(db, transactions)
 
     upper_bound = end_date or (clock.today() if clock is not SYSTEM_CLOCK else date.today())
     start = transactions[0].date
 
     previous_twr_value = _ZERO
     previous_corporate_action_cash_flow_total = _ZERO
+    pending_skipped_flow = _ZERO
+    pending_skipped_dividends = _ZERO
     accumulated_return = _ZERO
     count = 0
     cursor = start
@@ -126,6 +130,7 @@ async def backfill_canonical_snapshots_with_returns(
                 transactions=transactions,
                 treasury_symbol_cache=treasury_symbol_cache,
                 treasury_ticker_cache=treasury_ticker_cache,
+                fx_rates_by_date=fx_rates_by_date,
             )
         except IncompleteBenchmarkCoverageError as exc:
             logger.warning(
@@ -138,6 +143,15 @@ async def backfill_canonical_snapshots_with_returns(
         except RuntimeError as exc:
             if not _is_persisted_price_gap(exc):
                 raise
+            # Preserva fluxos externos e proventos ocorridos no dia pulado para
+            # não gerar pico ou queda artificial de TWR no próximo dia válido.
+            _, skipped_flow = calculate_transaction_components(
+                transactions,
+                cursor,
+                fx_rates_by_date=fx_rates_by_date,
+            )
+            pending_skipped_flow += skipped_flow
+            pending_skipped_dividends += dividends_day_map.get(cursor, _ZERO)
             logger.warning(
                 "[snapshot_twr_canonical] portfolio=%s skip=%s reason=%s",
                 portfolio_id,
@@ -149,7 +163,9 @@ async def backfill_canonical_snapshots_with_returns(
         _, net_external_flow = calculate_transaction_components(
             transactions,
             cursor,
+            fx_rates_by_date=fx_rates_by_date,
         )
+        effective_external_flow = net_external_flow + pending_skipped_flow
         corporate_action_cash_flow_total = decimal_value(
             totals.get("corporate_action_cash_flow_total", _ZERO)
         )
@@ -166,6 +182,7 @@ async def backfill_canonical_snapshots_with_returns(
             )
 
         dividends_day = dividends_day_map.get(cursor, _ZERO)
+        effective_dividends_day = dividends_day + pending_skipped_dividends
         dividends_accumulated = accumulated_dividends_at(
             dividends_accumulated_map,
             cursor,
@@ -176,9 +193,11 @@ async def backfill_canonical_snapshots_with_returns(
         daily_return = calculate_daily_twr_pct(
             previous_twr_value,
             current_twr_value,
-            net_external_flow=net_external_flow,
-            dividends_day=(dividends_day + corporate_action_cash_flow_day),
+            net_external_flow=effective_external_flow,
+            dividends_day=(effective_dividends_day + corporate_action_cash_flow_day),
         )
+        pending_skipped_flow = _ZERO
+        pending_skipped_dividends = _ZERO
         accumulated_return = append_compounded_return_pct(
             accumulated_return,
             daily_return,

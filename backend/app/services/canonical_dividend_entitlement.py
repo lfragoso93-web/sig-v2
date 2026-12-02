@@ -6,7 +6,10 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from enum import Enum
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable, Sequence
+
+if TYPE_CHECKING:
+    from app.services.corporate_action_engine import NormalizedCorporateAction
 
 logger = logging.getLogger(__name__)
 
@@ -116,12 +119,16 @@ def historical_position(
 def calculate_dividend_entitlement(
     event: DividendEvent,
     movements: Iterable[PositionMovement],
+    *,
+    actions: Sequence[NormalizedCorporateAction] = (),
 ) -> DividendEntitlement:
     """Calculate one entitlement without database access or side effects.
 
     If ``record_date`` is missing, ``previous_business_day(ex_date)`` is used
     as the economic cum-date to protect against purchases on the ex-date.
     If neither date is present, the event is marked ambiguous.
+    When ``actions`` are provided, corporate events (splits, reverse splits,
+    bonuses) are projected chronologically up to ``entitlement_date``.
     """
     event_type = event.event_type.upper().strip()
     currency = event.currency.upper().strip()
@@ -146,7 +153,40 @@ def calculate_dividend_entitlement(
         )
 
     try:
-        quantity = historical_position(movements, entitlement_date)
+        if actions:
+            from app.services.position_timeline_projection import (
+                PositionMovement as TimelineMovement,
+                PositionMovementKind,
+                project_position_timeline,
+            )
+            timeline_movements: list[TimelineMovement] = []
+            for m in movements:
+                qty = Decimal(m.quantity)
+                if qty <= ZERO:
+                    raise ValueError("movement quantity must be positive")
+                op = m.operation.lower().strip()
+                if op == "buy":
+                    kind = PositionMovementKind.BUY
+                elif op == "sell":
+                    kind = PositionMovementKind.SELL
+                else:
+                    raise ValueError(f"unsupported movement operation: {m.operation}")
+                timeline_movements.append(
+                    TimelineMovement(
+                        movement_date=m.transaction_date,
+                        kind=kind,
+                        quantity=qty,
+                        unit_price=ZERO,
+                    )
+                )
+            projection = project_position_timeline(
+                movements=timeline_movements,
+                actions=actions,
+                through_date=entitlement_date,
+            )
+            quantity = projection.quantity
+        else:
+            quantity = historical_position(movements, entitlement_date)
     except ValueError as exc:
         logger.warning(
             "historical_position failed for event_id=%s entitlement_date=%s: %s",

@@ -182,9 +182,13 @@ O desenho definitivo deve decidir:
 
 O Analysis Engine opera de modo determinístico e DB-first, consumindo `summary.v2`, posições consolidadas e retornos históricos para calcular alocação por classes, diversificação e métricas de risco sem duplicar regras contábeis nem consultar provedores externos.
 
-### Camada de IA (#361) — Implementada
+### Camada de IA (#361) — Implementada e Expandida (Multi-Escopo Fundamentada)
 
-A camada de Inteligência Artificial opera como explicador e sintetizador executivo em linguagem natural sobre o DTO estruturado gerado pelo Analysis Engine (`AnalisePage.tsx`). A IA não computa valores financeiros, não gera alucinações matemáticas e não possui autoridade para consultar o banco de dados ou a internet de forma irrestrita.
+A camada de Inteligência Artificial opera em três escopos sobre a carteira ativa (`Carteira Completa`, `Análise por Classe` em `/ai-analysis/class/{asset_type}` e `Análise por Ativo` em `/ai-analysis/asset/{ticker}` em `AnalisePage.tsx`), utilizando o cliente compartilhado `llm_synthesis_client.py` (Gemini, Groq, OpenAI, OpenRouter → fallback determinístico), gerenciado pelo SuperAdmin em `/admin/providers/llm/config` (`LlmConfigPanel.tsx`) com seleção de provedor/modelo ativo, criptografia Fernet das API Keys em `provider_configurations` e propagação multi-worker via versão Redis. Todas as sugestões e simulações de aporte usam cotações reais persistidas em `asset_prices` + FX (ou sinalizam `price_source="unavailable"` sem inventar preços). Na análise por classe e por ativo, o motor combina posição do investidor, séries/proventos do PostgreSQL, múltiplos fundamentalistas em cache Redis (`refresh_asset_fundamentals_daily`) e relatórios gerenciais CVM/B3 (Fundos.NET PDF para FIIs e ITR/DFP/FRE para ações/BDRs). A IA não executa cálculos financeiros nem substitui o motor contábil.
+
+### Rentabilidade Diária DB-First (`benchmarks/daily`)
+
+Além dos períodos mensais canônicos (`rentabilidade.v2`), a plataforma expõe `GET /api/v1/portfolios/{portfolio_id}/rentabilidade/benchmarks/daily` com séries diárias persistidas de CDI (`rate_history`) e Ibovespa (`asset_prices`), mantendo IPCA explicitamente `monthly_only` e alimentando a visão diária (`7d`/`15d`/`30d`) em gráfico e tabela no `RentabilidadeChart.tsx`.
 
 ### Autenticação Google OAuth 2.0 e MFA TOTP (#97) — Implementado
 

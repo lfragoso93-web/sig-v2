@@ -134,6 +134,7 @@ async def run_asset_fundamentals_refresh(
                     ticker,
                     asset_type,
                     force_refresh=force_refresh,
+                    db=db,
                 )
                 try:
                     await asset_reports_and_news_service.get_reports_and_news(

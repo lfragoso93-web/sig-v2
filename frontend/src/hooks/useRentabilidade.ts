@@ -5,6 +5,7 @@ import {
   RentabilidadeAtivo,
   RentabilidadeClasse,
   MonthlyBenchmarkResponse,
+  DailyBenchmarkResponse,
 } from '@/services/rentabilidadeService'
 
 export type {
@@ -12,6 +13,7 @@ export type {
   RentabilidadeAtivo,
   RentabilidadeClasse,
   MonthlyBenchmarkResponse,
+  DailyBenchmarkResponse,
 }
 
 const STALE_2MIN = 2 * 60 * 1000
@@ -46,11 +48,20 @@ export function useRentabilidadeClasses(portfolioId: number | null) {
   })
 }
 
-export function useMonthlyBenchmarks(portfolioId: number | null, months: number) {
+export function useMonthlyBenchmarks(portfolioId: number | null, months: number, enabled = true) {
   return useQuery<MonthlyBenchmarkResponse>({
     queryKey: ['rentabilidade-benchmarks-monthly', portfolioId, months],
     queryFn: () => rentabilidadeService.getMonthlyBenchmarks(portfolioId!, months),
-    enabled: !!portfolioId,
+    enabled: Boolean(portfolioId) && enabled,
+    staleTime: STALE_30MIN,
+  })
+}
+
+export function useDailyBenchmarks(portfolioId: number | null, days: number, enabled = true) {
+  return useQuery<DailyBenchmarkResponse>({
+    queryKey: ['rentabilidade-benchmarks-daily', portfolioId, days],
+    queryFn: () => rentabilidadeService.getDailyBenchmarks(portfolioId!, days),
+    enabled: Boolean(portfolioId) && enabled,
     staleTime: STALE_30MIN,
   })
 }

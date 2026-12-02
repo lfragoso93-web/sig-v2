@@ -593,11 +593,39 @@ async def update_transaction(
 
     invalidate_from = min(tx.date, tx_date)
 
+    from app.services.transaction_write_service import _resolve_tx_fx_and_price_brl
+
+    explicit_fx = (
+        payload.fx_rate
+        if payload.fx_rate is not None
+        else (
+            float(tx.fx_rate)
+            if (
+                tx.fx_rate is not None
+                and float(tx.fx_rate) > 0
+                and tx.date == tx_date
+                and (tx.currency or "BRL").upper() == currency.upper()
+                and tx.asset_type == asset_type
+            )
+            else None
+        )
+    )
+    resolved_fx, resolved_price_brl = await _resolve_tx_fx_and_price_brl(
+        db,
+        asset_type=asset_type,
+        currency=currency,
+        tx_date=tx_date,
+        price=float(price),
+        explicit_fx_rate=explicit_fx,
+    )
+
     tx.ticker = ticker
     tx.asset_type = asset_type
     tx.operation = operation
     tx.quantity = quantity
     tx.price = price
+    tx.fx_rate = resolved_fx
+    tx.price_brl = resolved_price_brl
     tx.fees = fees
     tx.date = tx_date
     tx.currency = currency

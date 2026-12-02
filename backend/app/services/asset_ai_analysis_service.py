@@ -20,10 +20,7 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
-import httpx
-
-from app.core.config import settings
-from app.core.log_safety import sanitize_log_value
+from app.services.llm_synthesis_client import llm_synthesis_client
 
 logger = logging.getLogger(__name__)
 
@@ -204,6 +201,28 @@ class AssetAiAnalysisService:
                 "documentos públicos (CVM/B3). Não constitui recomendação de compra ou venda."
             ),
         }
+
+        if llm_synthesis_client.is_configured():
+            prompt = (
+                "Confronte os múltiplos fundamentalistas, histórico de preços, proventos, notícias recentes e o trecho "
+                "do último Relatório Gerencial / ITR / DFP abaixo para entregar um resumo executivo objetivo (1 parágrafo denso) "
+                "em Português do Brasil, sem inventar números e sem dar recomendação de compra/venda.\n\n"
+                f"Ativo: {base_payload['ticker']} ({base_payload['asset_type']}) | Score: {base_payload['score']}/100\n"
+                f"Tendência de Preço: {json.dumps(base_payload['price_trend'], ensure_ascii=False)}\n"
+                f"Proventos: {json.dumps(base_payload['dividend_outlook'], ensure_ascii=False)}\n"
+                f"Confrontos Preliminares: {json.dumps(base_payload['report_confrontation'], ensure_ascii=False)}\n"
+                f"Trecho do Último Relatório Gerencial: {(latest_report_excerpt or {}).get('excerpt', 'N/A')[:1800]}\n"
+                f"Notícias Recentes: {json.dumps([n.get('title') for n in news_list[:4]], ensure_ascii=False)}\n"
+            )
+            llm_res = await llm_synthesis_client.synthesize_text(
+                system_prompt="Você é o Analista Fundamentalista e de Relatórios Gerenciais de IA do SGI.",
+                user_prompt=prompt,
+                max_tokens=480,
+                context_label=f"asset-ai:{ticker}",
+            )
+            if llm_res and llm_res.text:
+                base_payload["executive_summary"] = llm_res.text
+                base_payload["provider_mode"] = f"llm:{llm_res.model}"
 
         return base_payload
 
@@ -628,85 +647,6 @@ class AssetAiAnalysisService:
             f"{rep_txt}{news_txt}. No mercado secundário, o ativo opera em {trend.lower()}{ret_txt}. "
             f"{div_stats.get('summary', '')}"
         ).strip()
-
-    async def _try_llm_synthesis(
-        self,
-        *,
-        base_payload: dict[str, Any],
-        enrichment: dict[str, Any],
-        latest_report_excerpt: Optional[dict[str, Any]],
-        news_list: list[dict[str, Any]],
-    ) -> Optional[dict[str, Any]]:
-        gemini_key = getattr(settings, "GEMINI_API_KEY", None)
-        groq_key = getattr(settings, "GROQ_API_KEY", None)
-        if not gemini_key and not groq_key:
-            return None
-
-        prompt = (
-            "Você é o Analista Fundamentalista e de Relatórios Gerenciais de IA do SGI.\n"
-            "Confronte os múltiplos fundamentalistas, histórico de preços, proventos, notícias recentes e o trecho "
-            "do último Relatório Gerencial / ITR / DFP abaixo para entregar um resumo executivo objetivo (1 parágrafo denso) "
-            "em Português do Brasil, sem inventar números e sem dar recomendação de compra/venda.\n\n"
-            f"Ativo: {base_payload['ticker']} ({base_payload['asset_type']}) | Score: {base_payload['score']}/100\n"
-            f"Tendência de Preço: {json.dumps(base_payload['price_trend'], ensure_ascii=False)}\n"
-            f"Proventos: {json.dumps(base_payload['dividend_outlook'], ensure_ascii=False)}\n"
-            f"Confrontos Preliminares: {json.dumps(base_payload['report_confrontation'], ensure_ascii=False)}\n"
-            f"Trecho do Último Relatório Gerencial: {(latest_report_excerpt or {}).get('excerpt', 'N/A')[:1400]}\n"
-            f"Notícias Recentes: {json.dumps([n.get('title') for n in news_list[:4]], ensure_ascii=False)}\n"
-        )
-
-        if gemini_key:
-            try:
-                model = getattr(settings, "GEMINI_MODEL", "gemini-2.5-flash")
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-                async with httpx.AsyncClient(timeout=6.0) as client:
-                    resp = await client.post(
-                        url,
-                        headers={"x-goog-api-key": gemini_key},
-                        json={
-                            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 450},
-                        },
-                    )
-                    if resp.status_code == 200:
-                        candidates = resp.json().get("candidates", [])
-                        if candidates:
-                            parts = candidates[0].get("content", {}).get("parts", [])
-                            if parts and parts[0].get("text"):
-                                return {
-                                    "executive_summary": parts[0]["text"].strip(),
-                                    "provider_mode": f"llm:{model}",
-                                }
-            except Exception as exc:
-                logger.debug("Gemini synthesis skipped for %s: %s", sanitize_log_value(base_payload["ticker"]), sanitize_log_value(exc))
-
-        if groq_key:
-            try:
-                model = getattr(settings, "GROQ_MODEL", "llama-3.3-70b-versatile")
-                async with httpx.AsyncClient(timeout=6.0) as client:
-                    resp = await client.post(
-                        "https://api.groq.com/openai/v1/chat/completions",
-                        headers={"Authorization": f"Bearer {groq_key}"},
-                        json={
-                            "model": model,
-                            "messages": [{"role": "user", "content": prompt}],
-                            "temperature": 0.2,
-                            "max_tokens": 450,
-                        },
-                    )
-                    if resp.status_code == 200:
-                        choices = resp.json().get("choices", [])
-                        if choices:
-                            txt = choices[0].get("message", {}).get("content", "").strip()
-                            if txt:
-                                return {
-                                    "executive_summary": txt,
-                                    "provider_mode": f"llm:{model}",
-                                }
-            except Exception as exc:
-                logger.debug("Groq synthesis skipped for %s: %s", sanitize_log_value(base_payload["ticker"]), sanitize_log_value(exc))
-
-        return None
 
 
 asset_ai_analysis_service = AssetAiAnalysisService()

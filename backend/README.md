@@ -81,6 +81,12 @@ O desenvolvimento no backend do SGI v2 é rigidamente condicionado pelos seguint
 - Modernização Python 3.12+ com eliminação de `datetime.utcnow()` obsoleto e injeção do relógio canônico `Clock` em serviços de projeção de metas.
 - Configuração estrita de `asyncio_default_fixture_loop_scope = function` no `pytest.ini`, eliminando avisos de depreciação do `pytest-asyncio`.
 
+### 2.8 Precisão Cambial/Renda Fixa, Benchmarks Diários e IA Multi-Escopo Fundamentada
+- **Resolução Cambial Histórica (`fx_rate_reader.py`):** Operações em USD (`STOCK`, `ETF_INTERNACIONAL`, `CRIPTO` em USD) utilizam o `fx_rate` da transação ou a PTAX persistida mais próxima em `fx_rates` na data do negócio para projeção de custo em aberto, TWR, PnL realizado e snapshots por classe, sem dupla conversão em ativos pré-listagem/sem mercado.
+- **Renda Fixa, Eventos Corporativos e Proventos:** `fixed_income_valuation_service.py` lê metadados de `FixedIncomeContract`, preserva notas livres sem descartar resgates, respeita teto de vencimento e preserva aportes recentes fora da janela de cobertura; `transaction_write_service.py` valida principal aberto para múltiplos resgates parciais; eventos corporativos e direitos de proventos normalizam sufixos fracionários B3 (`*F`).
+- **Benchmarks Diários DB-First:** `GET /api/v1/portfolios/{portfolio_id}/rentabilidade/benchmarks/daily?days=30` retorna séries diárias persistidas de CDI e IBOV (sinalizando IPCA explicitamente como `monthly_only`).
+- **IA Fundamentada Multi-Escopo e Gestão de LLMs (SuperAdmin):** `portfolio_ai_analysis_service.py` elimina preços estáticos, resolve cotações reais em `asset_prices` + FX (ou sinaliza `unavailable`), integra `llm_synthesis_client.py` (Gemini, Groq, OpenAI, OpenRouter → fallback determinístico) e expõe `GET /api/v1/portfolios/{portfolio_id}/ai-analysis/class/{asset_type}` e `GET /api/v1/portfolios/{portfolio_id}/ai-analysis/asset/{ticker}` combinando posição da carteira, dados históricos/proventos do banco, fundamentos em cache Redis e relatórios gerenciais CVM/B3 (Fundos.NET PDF e ITR/DFP/FRE). Em `/api/v1/admin/providers/llm/config` e `/api/v1/admin/providers/llm/{provider_id}/test`, o SuperAdmin lista LLMs, escolhe o provedor/modelo ativo, grava API Keys criptografadas (Fernet) com propagação imediata via Redis e executa testes de conexão sem expor credenciais.
+
 ---
 
 ## 3. Banco de Dados e Governança de Migrations (Alembic)

@@ -32,6 +32,8 @@ from app.schemas.portfolio_ai_analysis import (
     ContributionSimulationRequest,
     ContributionSimulationResponse,
     PortfolioAiAnalysisResponse,
+    PortfolioAssetAiAnalysisResponse,
+    PortfolioClassAiAnalysisResponse,
 )
 from app.schemas.portfolio_analysis import PortfolioConsolidatedAnalysisResponse
 from app.schemas.portfolio_intraday_reconciliation import IntradayReconciliationResponse
@@ -318,6 +320,48 @@ async def ask_portfolio_ai(
     service = PortfolioAiAnalysisService(db)
     try:
         return await service.answer_ai_question(portfolio_id, current_user.id, payload.question)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get(
+    "/{portfolio_id}/ai-analysis/class/{asset_type}",
+    response_model=PortfolioClassAiAnalysisResponse,
+    summary="Análise de IA detalhada por classe de ativos da carteira ativa",
+)
+async def get_portfolio_class_ai_analysis(
+    portfolio_id: int,
+    asset_type: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Analisa uma classe específica da carteira ativa com cotações reais, fundamentos e cobertura de relatórios."""
+    from app.services.portfolio_ai_analysis_service import PortfolioAiAnalysisService
+
+    service = PortfolioAiAnalysisService(db)
+    try:
+        return await service.get_class_ai_analysis(portfolio_id, current_user.id, asset_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get(
+    "/{portfolio_id}/ai-analysis/asset/{ticker}",
+    response_model=PortfolioAssetAiAnalysisResponse,
+    summary="Análise de IA profunda por ativo da carteira ativa (posição + banco + relatórios gerenciais)",
+)
+async def get_portfolio_asset_ai_analysis(
+    portfolio_id: int,
+    ticker: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Analisa um ativo em custódia confrontando posição, histórico, fundamentos e relatórios gerenciais."""
+    from app.services.portfolio_ai_analysis_service import PortfolioAiAnalysisService
+
+    service = PortfolioAiAnalysisService(db)
+    try:
+        return await service.get_asset_ai_analysis(portfolio_id, current_user.id, ticker)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 

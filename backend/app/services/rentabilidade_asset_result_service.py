@@ -3,13 +3,15 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.asset_display_names import format_asset_display_name
+from app.core.asset_types import normalize_b3_equity_ticker
 from app.models.transaction import OperationType, Transaction
 from app.services.canonical_positions_service import get_canonical_portfolio_positions
-from app.services.portfolio_service import _fetch_logos_batch
+from app.services.fx_rate_reader import is_usd_transaction, load_transaction_usd_fx_rates
+from app.services.portfolio_service import _fetch_logos_batch, normalize_type
 from app.services.realized_pnl_service import get_realized_pnl_by_ticker
 
 
@@ -31,19 +33,39 @@ async def _transaction_metadata(
         .where(Transaction.portfolio_id == portfolio_id)
     )
     if tickers is not None:
-        query = query.where(Transaction.ticker.in_(list(tickers)))
+        normalized_set = {str(t).strip().upper() for t in tickers if str(t).strip()}
+        candidate_tickers = sorted(
+            normalized_set | {f"{t}F" for t in normalized_set}
+        )
+        query = query.where(func.upper(Transaction.ticker).in_(candidate_tickers))
     query = query.order_by(Transaction.date.asc(), Transaction.id.asc())
     result = await db.execute(query)
+    txs = list(result.scalars().all())
+    fx_rates_by_date = (
+        await load_transaction_usd_fx_rates(db, txs)
+        if isinstance(db, AsyncSession) and txs
+        else {}
+    )
     metadata: dict[str, dict] = defaultdict(lambda: {"invested": 0.0, "asset_type": None})
-    for tx in result.scalars().all():
-        ticker = str(tx.ticker or "").upper().strip()
+    for tx in txs:
+        raw_type = getattr(tx.asset_type, "value", tx.asset_type)
+        norm_type = normalize_type(raw_type)
+        ticker = normalize_b3_equity_ticker(
+            str(tx.ticker or "").upper().strip(),
+            norm_type,
+        )
         if not ticker:
             continue
-        raw_type = getattr(tx.asset_type, "value", tx.asset_type)
         metadata[ticker]["asset_type"] = str(raw_type or "")
         operation = getattr(tx.operation, "value", tx.operation)
         if str(operation).lower() in {OperationType.buy.value, "compra"}:
-            fx = float(getattr(tx, "fx_rate", None) or 1)
+            saved_fx = getattr(tx, "fx_rate", None)
+            if saved_fx is not None and float(saved_fx) > 0:
+                fx = float(saved_fx)
+            elif is_usd_transaction(tx) and getattr(tx, "date", None) in fx_rates_by_date:
+                fx = float(fx_rates_by_date[tx.date])
+            else:
+                fx = 1.0
             metadata[ticker]["invested"] += (
                 float(tx.quantity or 0) * float(tx.price or 0) + float(tx.fees or 0)
             ) * fx
@@ -84,8 +106,16 @@ async def get_canonical_asset_results(
                 "asset_type": position.get("asset_type"),
                 "logo_url": position.get("logo_url"),
                 "quantity": float(position.get("quantity") or 0),
-                "avg_price": float(position.get("average_price") or 0),
-                "current_price": position.get("current_price"),
+                "avg_price": float(
+                    position.get("average_price_brl")
+                    if position.get("average_price_brl") is not None
+                    else (position.get("average_price") or 0)
+                ),
+                "current_price": (
+                    position.get("current_price_brl")
+                    if position.get("current_price_brl") is not None
+                    else position.get("current_price")
+                ),
                 "total_invested": round(invested, 2),
                 "current_value": round(current, 2),
                 "unrealized_pnl": unrealized,
