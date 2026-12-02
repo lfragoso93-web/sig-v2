@@ -172,13 +172,23 @@ async def seed_full_dividend_history(
                 AssetDividend.record_date,
                 AssetDividend.payment_date,
                 AssetDividend.source,
+                AssetDividend.dividend_type,
             ).where(AssetDividend.asset_id == asset.id)
         )
     ).all()
+    cash_types = {
+        DividendType.DIVIDENDO.value,
+        DividendType.JCP.value,
+        DividendType.RENDIMENTO.value,
+        DividendType.AMORTIZACAO.value,
+    }
     authoritative_dates: set[date] = set()
     fallback_dates: set[date] = set()
     authoritative_min_ex: date | None = None
-    for ex_d, rec_d, pay_d, src in existing_rows:
+    for ex_d, rec_d, pay_d, src, div_type in existing_rows:
+        div_type_str = str(getattr(div_type, "value", div_type) or "").upper()
+        if div_type_str not in cash_types:
+            continue
         is_authoritative = str(src or "").strip().lower() in {"b3", "brapi"}
         target_set = authoritative_dates if is_authoritative else fallback_dates
         if ex_d is not None:

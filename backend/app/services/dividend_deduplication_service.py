@@ -33,6 +33,14 @@ from app.services.pre_prod_dividends_seed_providers import expected_b3_share_cla
 
 _AUTHORITATIVE_SOURCES = frozenset({"b3", "brapi"})
 _FALLBACK_SOURCES = frozenset({"yfinance_history", "yfinance", "yahoo"})
+_CASH_EVENT_TYPES = frozenset(
+    {
+        DividendType.DIVIDENDO,
+        DividendType.JCP,
+        DividendType.RENDIMENTO,
+        DividendType.AMORTIZACAO,
+    }
+)
 _STORAGE_QUANTUM = Decimal("0.00000001")
 _ABS_VALUE_TOLERANCE = Decimal("0.0005")
 _REL_VALUE_TOLERANCE = Decimal("0.05")
@@ -220,11 +228,15 @@ def is_yahoo_shadowed_by_authoritative(
     candidate: EventSnapshot,
     authoritative_events: Sequence[EventSnapshot],
 ) -> bool:
-    """Verifica se uma linha `yfinance_history` já está coberta por evento oficial B3/BRAPI."""
+    """Verifica se uma linha `yfinance_history` já está coberta por evento cash oficial B3/BRAPI."""
     if candidate.source not in _FALLBACK_SOURCES:
+        return False
+    if candidate.dividend_type not in _CASH_EVENT_TYPES:
         return False
     for auth in authoritative_events:
         if auth.source not in _AUTHORITATIVE_SOURCES:
+            continue
+        if auth.dividend_type not in _CASH_EVENT_TYPES:
             continue
         if _dates_close_for_event(candidate, auth, _YAHOO_SHADOW_DAY_WINDOW):
             return True
@@ -241,13 +253,17 @@ def match_duplicate_pair(
     if left.asset_id != right.asset_id:
         return None
 
-    # Fallback Yahoo vs fonte autoritativa no mesmo intervalo de data-ex/data-com
+    # Fallback Yahoo cash vs fonte autoritativa cash no mesmo intervalo de data-ex/data-com
     if (
         left.source in _FALLBACK_SOURCES and right.source in _AUTHORITATIVE_SOURCES
     ) or (
         right.source in _FALLBACK_SOURCES and left.source in _AUTHORITATIVE_SOURCES
     ):
-        if _dates_close_for_event(left, right, _YAHOO_SHADOW_DAY_WINDOW):
+        if (
+            left.dividend_type in _CASH_EVENT_TYPES
+            and right.dividend_type in _CASH_EVENT_TYPES
+            and _dates_close_for_event(left, right, _YAHOO_SHADOW_DAY_WINDOW)
+        ):
             return "yahoo_shadowed_by_authoritative"
         return None
 
@@ -337,8 +353,10 @@ def _cluster_anchor_rank(item: EventSnapshot) -> tuple:
     return (has_real_payment, _survivor_rank(item))
 
 
-def _find_same_source_aggregate_ids(events: Sequence[EventSnapshot]) -> set[int]:
-    """Identifica linhas agregadas redundantes (soma exata de 2 componentes da mesma fonte)."""
+def _find_same_source_aggregate_ids(
+    events: Sequence[EventSnapshot],
+) -> tuple[set[int], set[tuple[int, int]]]:
+    """Identifica linhas agregadas redundantes e protege seus componentes irmãos."""
     grouped: dict[tuple, list[EventSnapshot]] = defaultdict(list)
     for event in events:
         if event.source not in _AUTHORITATIVE_SOURCES:
@@ -353,6 +371,7 @@ def _find_same_source_aggregate_ids(events: Sequence[EventSnapshot]) -> set[int]
         grouped[key].append(event)
 
     aggregate_ids: set[int] = set()
+    protected_component_pairs: set[tuple[int, int]] = set()
     for group in grouped.values():
         if len(group) != 3:
             continue
@@ -367,7 +386,13 @@ def _find_same_source_aggregate_ids(events: Sequence[EventSnapshot]) -> set[int]
         comp_sum = sum((e.value_per_unit for e in components), Decimal(0))
         if abs(comp_sum - aggregate.value_per_unit) <= _AGGREGATE_TOLERANCE:
             aggregate_ids.add(aggregate.id)
-    return aggregate_ids
+            if len(components) == 2:
+                pair = (
+                    min(components[0].id, components[1].id),
+                    max(components[0].id, components[1].id),
+                )
+                protected_component_pairs.add(pair)
+    return aggregate_ids, protected_component_pairs
 
 
 @dataclass
@@ -431,7 +456,7 @@ def plan_asset_dividend_deduplication(
         active.append(snap)
 
     # 3. Remoção de linhas agregadas redundantes da mesma fonte
-    aggregate_ids = _find_same_source_aggregate_ids(active)
+    aggregate_ids, protected_component_pairs = _find_same_source_aggregate_ids(active)
     if aggregate_ids:
         remaining: list[EventSnapshot] = []
         for snap in active:
@@ -493,6 +518,9 @@ def plan_asset_dividend_deduplication(
             reasons_for_members: list[str] = []
             all_compatible = True
             for member in members:
+                if (min(member.id, snap.id), max(member.id, snap.id)) in protected_component_pairs:
+                    all_compatible = False
+                    break
                 if abs((snap.ex_date - member.ex_date).days) > _YAHOO_SHADOW_DAY_WINDOW:
                     all_compatible = False
                     break
@@ -923,10 +951,15 @@ def reconcile_incoming_event_against_existing(
             return "skip", None, []
 
     shadowed_yahoo: list[AssetDividend] = []
-    if incoming.source in _AUTHORITATIVE_SOURCES:
+    if (
+        incoming.source in _AUTHORITATIVE_SOURCES
+        and incoming.dividend_type in _CASH_EVENT_TYPES
+    ):
         for row, snap in existing_snaps:
-            if snap.source in _FALLBACK_SOURCES and _dates_close_for_event(
-                snap, incoming, _YAHOO_SHADOW_DAY_WINDOW
+            if (
+                snap.source in _FALLBACK_SOURCES
+                and snap.dividend_type in _CASH_EVENT_TYPES
+                and _dates_close_for_event(snap, incoming, _YAHOO_SHADOW_DAY_WINDOW)
             ):
                 shadowed_yahoo.append(row)
 

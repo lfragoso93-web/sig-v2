@@ -611,3 +611,106 @@ async def test_same_source_distinct_approval_dates_are_not_merged_when_one_is_un
         await db.execute(select(AssetDividend).where(AssetDividend.asset_id == itub.id))
     ).scalars().all()
     assert len(remaining) == 2
+
+
+@pytest.mark.asyncio
+async def test_noncash_authoritative_event_does_not_shadow_yahoo_cash_dividend(
+    db: AsyncSession,
+) -> None:
+    bbdc = Asset(ticker="BBDC4", name="Bradesco", asset_type="ACAO", currency="BRL")
+    db.add(bbdc)
+    await db.flush()
+
+    db.add_all(
+        [
+            AssetDividend(
+                asset_id=bbdc.id,
+                record_date=None,
+                ex_date=date(2025, 4, 2),
+                payment_date=date(2025, 4, 2),
+                dividend_type=DividendType.DIVIDENDO,
+                value_per_unit=Decimal("0.01897481"),
+                source="yfinance_history",
+            ),
+            AssetDividend(
+                asset_id=bbdc.id,
+                record_date=date(2025, 4, 1),
+                ex_date=date(2025, 4, 2),
+                payment_date=None,
+                dividend_type=DividendType.BONIFICACAO,
+                value_per_unit=Decimal("0"),
+                factor=Decimal("0.10"),
+                source="brapi",
+            ),
+        ]
+    )
+    await db.commit()
+
+    report = await cleanup_duplicate_dividends(db, dry_run=False)
+    assert report["rows_deleted"] == 0
+
+    remaining = (
+        await db.execute(select(AssetDividend).where(AssetDividend.asset_id == bbdc.id))
+    ).scalars().all()
+    assert len(remaining) == 2
+
+
+@pytest.mark.asyncio
+async def test_collapsed_aggregate_protects_similar_sibling_components_from_merging(
+    db: AsyncSession,
+) -> None:
+    bbas = Asset(ticker="BBAS3", name="Banco do Brasil", asset_type="ACAO", currency="BRL")
+    db.add(bbas)
+    await db.flush()
+
+    db.add_all(
+        [
+            AssetDividend(
+                asset_id=bbas.id,
+                record_date=date(2025, 9, 10),
+                ex_date=date(2025, 9, 11),
+                payment_date=date(2025, 9, 25),
+                approved_on=date(2025, 9, 1),
+                dividend_type=DividendType.DIVIDENDO,
+                value_per_unit=Decimal("0.10000000"),
+                source="b3",
+            ),
+            AssetDividend(
+                asset_id=bbas.id,
+                record_date=date(2025, 9, 10),
+                ex_date=date(2025, 9, 11),
+                payment_date=date(2025, 9, 25),
+                approved_on=date(2025, 9, 1),
+                dividend_type=DividendType.DIVIDENDO,
+                value_per_unit=Decimal("0.10400000"),
+                source="b3",
+            ),
+            AssetDividend(
+                asset_id=bbas.id,
+                record_date=date(2025, 9, 10),
+                ex_date=date(2025, 9, 11),
+                payment_date=date(2025, 9, 25),
+                approved_on=None,
+                dividend_type=DividendType.DIVIDENDO,
+                value_per_unit=Decimal("0.20400000"),
+                source="b3",
+            ),
+        ]
+    )
+    await db.commit()
+
+    report = await cleanup_duplicate_dividends(db, dry_run=False)
+    assert report["rows_deleted"] == 1
+
+    remaining = (
+        await db.execute(
+            select(AssetDividend)
+            .where(AssetDividend.asset_id == bbas.id)
+            .order_by(AssetDividend.value_per_unit.asc())
+        )
+    ).scalars().all()
+    assert len(remaining) == 2
+    assert [Decimal(str(r.value_per_unit)) for r in remaining] == [
+        Decimal("0.10000000"),
+        Decimal("0.10400000"),
+    ]
