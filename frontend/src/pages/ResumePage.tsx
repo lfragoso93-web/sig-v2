@@ -179,7 +179,7 @@ export default function ResumePage() {
     if (!rawPatrimonioHistory) return rawPatrimonioHistory
 
     const today = new Date()
-    const todayStr = today.toISOString().slice(0, 10)
+    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
     const currentPeriod = todayStr.slice(0, 7)
 
     let currentMarketValue: number | null = null

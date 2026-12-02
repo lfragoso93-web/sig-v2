@@ -22,7 +22,7 @@ import {
 } from '@/hooks/usePortfolio'
 import { useClassTargets } from '@/hooks/useClassTargets'
 import { useAppStore } from '@/store/appStore'
-import { formatBRL, formatPercent, signClass } from '@/utils/format'
+import { formatBRL, formatPercent, fmtMoney, signClass } from '@/utils/format'
 import {
   formatReferenceDate,
   getPortfolioReturnPresentation,
@@ -462,8 +462,8 @@ function PortfolioHighlightsSection({
                         )}
                       </div>
                       <div className="text-xs mt-0.5 truncate" style={{ color: 'var(--color-text-muted)' }}>
-                        PM: {formatBRL(safeNum(item.average_price))} · Atual:{' '}
-                        {item.current_price != null ? formatBRL(safeNum(item.current_price)) : '—'}
+                        PM: {fmtMoney(safeNum(item.average_price), item.currency || 'BRL')} · Atual:{' '}
+                        {item.current_price != null ? fmtMoney(safeNum(item.current_price), item.currency || 'BRL') : '—'}
                       </div>
                     </div>
                   </div>

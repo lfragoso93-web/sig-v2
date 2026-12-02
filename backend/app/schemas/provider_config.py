@@ -47,3 +47,36 @@ class ProviderTestResponse(BaseModel):
     latency_ms: float
     message: str
     tested_at: datetime
+
+
+class LlmProviderItem(BaseModel):
+    provider_id: str
+    display_name: str
+    description: str
+    pricing_tier: str  # "free_tier" | "paid"
+    default_model: str
+    selected_model: str
+    available_models: list[str]
+    is_enabled: bool
+    has_api_key_configured: bool
+    api_key_source: str  # "database" | "env" | "none"
+    api_key_masked: str | None = None
+    status: str
+    last_health_check_at: datetime | None = None
+    last_error_message: str | None = None
+    doc_url: str | None = None
+
+
+class LlmConfigResponse(BaseModel):
+    active_provider: str  # "auto" | "gemini" | "groq" | "openai" | "openrouter" | "deterministic"
+    effective_provider: str
+    providers: list[LlmProviderItem]
+
+
+class LlmConfigUpdate(BaseModel):
+    active_provider: str | None = None
+    provider_id: str | None = None
+    api_key: str | None = None
+    clear_api_key: bool = False
+    model: str | None = None
+    is_enabled: bool | None = None

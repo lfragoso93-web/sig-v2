@@ -21,7 +21,10 @@ from app.services.portfolio_snapshot_read_service import (
     get_enriched_monthly_evolution,
 )
 from app.services.rentabilidade_asset_result_service import get_canonical_asset_results
-from app.services.rentabilidade_benchmark_service import get_persisted_monthly_benchmarks
+from app.services.rentabilidade_benchmark_service import (
+    get_persisted_daily_benchmarks,
+    get_persisted_monthly_benchmarks,
+)
 from app.services.rentabilidade_class_service import get_canonical_class_performance
 from app.services.rentabilidade_kpi_service import get_rentabilidade_kpis
 from app.services.rentabilidade_reconciliation_service import reconcile_rentabilidade_page
@@ -136,6 +139,17 @@ async def get_authorized_monthly_benchmarks(
 ) -> dict:
     await _authorize(db, access, READ_PORTFOLIO_RENTABILIDADE)
     return await get_persisted_monthly_benchmarks(db, months=months, end_date=end_date)
+
+
+async def get_authorized_daily_benchmarks(
+    db: AsyncSession,
+    access: PortfolioAccessContext,
+    *,
+    days: int,
+    end_date: date | None = None,
+) -> dict:
+    await _authorize(db, access, READ_PORTFOLIO_RENTABILIDADE)
+    return await get_persisted_daily_benchmarks(db, days=days, end_date=end_date)
 
 
 async def get_authorized_rentabilidade_reconciliation(

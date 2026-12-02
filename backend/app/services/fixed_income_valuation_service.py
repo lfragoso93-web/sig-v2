@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import SYSTEM_CLOCK, Clock
 from app.core.log_safety import sanitize_log_value
+from app.models.fixed_income_contract import FixedIncomeContract
 from app.models.transaction import OperationType, Transaction
 from app.services.benchmark_rate_service import (
     BenchmarkCoverageStatus,
@@ -147,32 +148,37 @@ def _normalize_indexer(raw: Optional[str]) -> str:
     return value
 
 
-def _parse_notes(
+def _parse_notes_with_flags(
     notes: Optional[str],
-) -> tuple[str, Decimal, Optional[date], Optional[str]]:
+) -> tuple[str, Decimal, Optional[date], Optional[str], bool]:
     text = notes or ""
     indexer: Optional[str] = None
     rate = Decimal("0")
     maturity: Optional[date] = None
     benchmark_source: Optional[str] = None
+    has_explicit = False
 
     m = re.search(r"Indexador:\s*([^|\-\n]+)", text, re.IGNORECASE)
     if m:
         indexer = m.group(1).strip()
+        has_explicit = True
 
     m = re.search(r"([0-9]+(?:[\.,][0-9]+)?)\s*%\s*do\s+", text, re.IGNORECASE)
     if m:
         rate = _decimal_from_str(m.group(1))
+        has_explicit = True
 
     if rate == 0:
         m = re.search(r"Taxa:\s*([0-9]+(?:[\.,][0-9]+)?)\s*%", text, re.IGNORECASE)
         if m:
             rate = _decimal_from_str(m.group(1))
+            has_explicit = True
 
     m = re.search(r"Vencimento:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})", text, re.IGNORECASE)
     if m:
         try:
             maturity = date.fromisoformat(m.group(1))
+            has_explicit = True
         except ValueError:
             maturity = None
 
@@ -185,8 +191,16 @@ def _parse_notes(
         candidate = m.group(1).strip() or None
         if candidate in _SOURCE_QUALIFIED_BENCHMARKS:
             benchmark_source = candidate
+            has_explicit = True
 
-    return _normalize_indexer(indexer), rate, maturity, benchmark_source
+    return _normalize_indexer(indexer), rate, maturity, benchmark_source, has_explicit
+
+
+def _parse_notes(
+    notes: Optional[str],
+) -> tuple[str, Decimal, Optional[date], Optional[str]]:
+    indexer, rate, maturity, benchmark_source, _ = _parse_notes_with_flags(notes)
+    return indexer, rate, maturity, benchmark_source
 
 
 async def _latest_refs(db: AsyncSession) -> dict[str, Decimal]:
@@ -344,20 +358,69 @@ async def _load_fixed_income_transactions(db: AsyncSession, portfolio_id: int) -
     return list(result.scalars().all())
 
 
-def _application_from_buy(tx: Transaction) -> FixedIncomeApplication:
-    name = str(tx.ticker or "RENDA_FIXA").strip().upper()
-    indexer, rate, maturity, benchmark_source = _parse_notes(getattr(tx, "notes", None))
-    amount = (
-        _decimal_from_str(getattr(tx, "quantity", 0))
-        * _decimal_from_str(getattr(tx, "price", 0))
-        + _decimal_from_str(getattr(tx, "fees", 0))
+async def _load_contracts_map(
+    db: AsyncSession,
+    transactions: list[Transaction],
+) -> dict[int, FixedIncomeContract]:
+    if not isinstance(db, AsyncSession):
+        return {}
+    contract_ids = sorted(
+        {
+            int(cid)
+            for tx in transactions
+            if (cid := getattr(tx, "fixed_income_contract_id", None)) is not None
+        }
     )
+    if not contract_ids:
+        return {}
+    result = await db.execute(
+        select(FixedIncomeContract).where(FixedIncomeContract.id.in_(contract_ids))
+    )
+    return {int(row.id): row for row in result.scalars().all()}
+
+
+def _resolve_tx_product_key(
+    tx: Transaction,
+    contract: Optional[FixedIncomeContract] = None,
+    *,
+    default_name: str = "",
+) -> tuple[FixedIncomeKey, bool]:
+    name = str(tx.ticker or default_name).strip().upper()
+    indexer, rate, maturity, benchmark_source, has_explicit = _parse_notes_with_flags(
+        getattr(tx, "notes", None)
+    )
+    if contract is not None:
+        if not has_explicit:
+            indexer = _normalize_indexer(getattr(contract, "indexer", None))
+            if getattr(contract, "rate_value", None) is not None:
+                rate = _decimal_from_str(contract.rate_value)
+            if getattr(contract, "maturity_date", None) is not None:
+                maturity = contract.maturity_date
+            has_explicit = True
+        else:
+            if rate == 0 and getattr(contract, "rate_value", None) is not None:
+                rate = _decimal_from_str(contract.rate_value)
+            if maturity is None and getattr(contract, "maturity_date", None) is not None:
+                maturity = contract.maturity_date
     key = FixedIncomeKey(
         name=name,
         indexer=indexer,
         rate_pct=_pct(rate),
         maturity=maturity,
         benchmark_source=benchmark_source,
+    )
+    return key, has_explicit
+
+
+def _application_from_buy(
+    tx: Transaction,
+    contract: Optional[FixedIncomeContract] = None,
+) -> FixedIncomeApplication:
+    key, _ = _resolve_tx_product_key(tx, contract=contract, default_name="RENDA_FIXA")
+    amount = (
+        _decimal_from_str(getattr(tx, "quantity", 0))
+        * _decimal_from_str(getattr(tx, "price", 0))
+        + _decimal_from_str(getattr(tx, "fees", 0))
     )
     return FixedIncomeApplication(
         key=key,
@@ -367,7 +430,11 @@ def _application_from_buy(tx: Transaction) -> FixedIncomeApplication:
     )
 
 
-def _apply_redemption(applications: list[FixedIncomeApplication], tx: Transaction) -> None:
+def _apply_redemption(
+    applications: list[FixedIncomeApplication],
+    tx: Transaction,
+    contract: Optional[FixedIncomeContract] = None,
+) -> None:
     redeem_amount = _money(
         _decimal_from_str(getattr(tx, "quantity", 0))
         * _decimal_from_str(getattr(tx, "price", 0))
@@ -375,25 +442,23 @@ def _apply_redemption(applications: list[FixedIncomeApplication], tx: Transactio
     if redeem_amount <= 0:
         return
 
-    name = str(tx.ticker or "").strip().upper()
-    idx, rate, maturity, benchmark_source = _parse_notes(getattr(tx, "notes", None))
-    has_full_key = bool(getattr(tx, "notes", None)) and (
-        idx or rate or maturity or benchmark_source
-    )
-    key = FixedIncomeKey(
-        name=name,
-        indexer=idx,
-        rate_pct=_pct(rate),
-        maturity=maturity,
-        benchmark_source=benchmark_source,
-    )
+    key, has_explicit = _resolve_tx_product_key(tx, contract=contract)
 
-    for app in applications:
+    # Quando há metadados contratuais explícitos (notas estruturadas ou contrato),
+    # exige correspondência exata de produto para nunca consumir outro título do mesmo ticker.
+    # Somente resgates sem metadados explícitos (ex.: observação em texto livre) fazem fallback por nome.
+    if has_explicit:
+        candidates = [
+            app for app in applications if app.key == key and app.remaining_principal > 0
+        ]
+    else:
+        candidates = [
+            app for app in applications if app.key.name == key.name and app.remaining_principal > 0
+        ]
+
+    for app in candidates:
         if redeem_amount <= 0:
             break
-        same_product = app.key == key if has_full_key else app.key.name == name
-        if not same_product or app.remaining_principal <= 0:
-            continue
         consumed = min(app.remaining_principal, redeem_amount)
         app.remaining_principal -= consumed
         redeem_amount -= consumed
@@ -402,17 +467,21 @@ def _apply_redemption(applications: list[FixedIncomeApplication], tx: Transactio
 def _open_applications_from_transactions(
     transactions: list[Transaction],
     target_date: date,
+    contracts_map: Optional[dict[int, FixedIncomeContract]] = None,
 ) -> list[FixedIncomeApplication]:
     applications: list[FixedIncomeApplication] = []
+    contracts = contracts_map or {}
     for tx in transactions:
         if tx.date > target_date or str(tx.asset_type or "").upper() != RENDA_FIXA_TYPE:
             continue
+        cid = getattr(tx, "fixed_income_contract_id", None)
+        contract = contracts.get(int(cid)) if cid is not None else None
         if _is_buy(tx.operation):
-            app = _application_from_buy(tx)
+            app = _application_from_buy(tx, contract=contract)
             if app.invested_amount > 0:
                 applications.append(app)
         elif _is_sell(tx.operation):
-            _apply_redemption(applications, tx)
+            _apply_redemption(applications, tx, contract=contract)
     return [app for app in applications if app.remaining_principal > 0]
 
 
@@ -426,7 +495,15 @@ async def _aggregate_applications(
     for app in applications:
         if app.remaining_principal <= 0:
             continue
-        factor = await _application_factor(db, app.key, app.date_start, target_date)
+        accrual_target = (
+            min(target_date, app.key.maturity)
+            if app.key.maturity is not None
+            else target_date
+        )
+        if accrual_target <= app.date_start:
+            factor = Decimal("1")
+        else:
+            factor = await _application_factor(db, app.key, app.date_start, accrual_target)
         current_value = app.remaining_principal * factor
 
         if app.key not in grouped:
@@ -463,21 +540,38 @@ async def get_fixed_income_valuations(
     *,
     clock: Clock = SYSTEM_CLOCK,
     transactions: list[Transaction] | None = None,
+    applications_as_of: Optional[date] = None,
 ) -> list[FixedIncomeValuation]:
     target = target_date or clock.today()
     if transactions is None:
         txs = await _load_fixed_income_transactions(db, portfolio_id)
     else:
-        txs = [tx for tx in transactions if tx.asset_type == RENDA_FIXA_TYPE]
-    return await get_fixed_income_valuations_from_transactions(db, txs, target)
+        txs = [
+            tx
+            for tx in transactions
+            if str(getattr(tx.asset_type, "value", tx.asset_type) or "").upper() == RENDA_FIXA_TYPE
+        ]
+    return await get_fixed_income_valuations_from_transactions(
+        db,
+        txs,
+        target,
+        applications_as_of=applications_as_of,
+    )
 
 
 async def get_fixed_income_valuations_from_transactions(
     db: AsyncSession,
     transactions: list[Transaction],
     target_date: date,
+    *,
+    applications_as_of: Optional[date] = None,
 ) -> list[FixedIncomeValuation]:
-    applications = _open_applications_from_transactions(transactions, target_date)
+    contracts_map = await _load_contracts_map(db, transactions)
+    applications = _open_applications_from_transactions(
+        transactions,
+        applications_as_of or target_date,
+        contracts_map=contracts_map,
+    )
     return await _aggregate_applications(db, applications, target_date)
 
 
@@ -487,7 +581,12 @@ async def fixed_income_coverage_from_transactions(
     target_date: date,
 ) -> BenchmarkCoverageStatus:
     """Return the worst persisted benchmark coverage among open applications."""
-    applications = _open_applications_from_transactions(transactions, target_date)
+    contracts_map = await _load_contracts_map(db, transactions)
+    applications = _open_applications_from_transactions(
+        transactions,
+        target_date,
+        contracts_map=contracts_map,
+    )
 
     worst = BenchmarkCoverageStatus.COMPLETE
     rank = {
@@ -586,7 +685,12 @@ async def get_fixed_income_valuations_with_coverage_fallback(
         )
         return (
             await get_fixed_income_valuations(
-                db, portfolio_id, covered, clock=clock, transactions=transactions
+                db,
+                portfolio_id,
+                covered,
+                clock=clock,
+                transactions=transactions,
+                applications_as_of=target,
             ),
             covered,
         )

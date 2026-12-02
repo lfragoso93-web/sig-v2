@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -18,6 +18,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.asset_types import normalize_b3_equity_ticker
 from app.models.asset import Asset, AssetType
 from app.models.asset_price import AssetPrice
 from app.models.market_calendar_day import MarketCalendarDay
@@ -46,12 +47,15 @@ from app.services.fixed_income_valuation_service import (
     get_fixed_income_totals_from_transactions,
 )
 from app.services.fx_rate_reader import (
+    is_usd_transaction,
+    load_transaction_usd_fx_rates,
     load_usd_brl_rate_at_or_before,
     load_usd_brl_rates_for_dates,
 )
 from app.services.lifecycle_aware_price_service import (
     get_prices_at_date_with_lifecycle,
 )
+from app.services.treasury_catalog_service import resolve_treasury_symbol
 from app.services.twr_service import (
     DailyTwrInput,
     append_compounded_return_pct,
@@ -189,8 +193,22 @@ def _group_received_dividends(
     return totals
 
 
-def _operation_brl(transaction: Transaction) -> tuple[Decimal, Decimal, Decimal]:
-    fx_rate = _decimal(getattr(transaction, "fx_rate", None) or 1)
+def _operation_brl(
+    transaction: Transaction,
+    fx_rates_by_date: Mapping[date, Decimal] | None = None,
+) -> tuple[Decimal, Decimal, Decimal]:
+    saved = getattr(transaction, "fx_rate", None)
+    if saved is not None and _decimal(saved) > _ZERO:
+        fx_rate = _decimal(saved)
+    elif (
+        is_usd_transaction(transaction)
+        and fx_rates_by_date is not None
+        and transaction.date in fx_rates_by_date
+        and _decimal(fx_rates_by_date[transaction.date]) > _ZERO
+    ):
+        fx_rate = _decimal(fx_rates_by_date[transaction.date])
+    else:
+        fx_rate = Decimal("1")
     quantity = _decimal(transaction.quantity)
     price_brl = _decimal(transaction.price) * fx_rate
     fees_brl = _decimal(transaction.fees) * fx_rate
@@ -200,12 +218,17 @@ def _operation_brl(transaction: Transaction) -> tuple[Decimal, Decimal, Decimal]
 def _net_external_flow_for_day(
     transactions: Iterable[Transaction],
     target_date: date,
+    *,
+    fx_rates_by_date: Mapping[date, Decimal] | None = None,
 ) -> Decimal:
     flow = _ZERO
     for transaction in transactions:
         if _next_business_date(transaction.date) != target_date:
             continue
-        quantity, price_brl, fees_brl = _operation_brl(transaction)
+        quantity, price_brl, fees_brl = _operation_brl(
+            transaction,
+            fx_rates_by_date=fx_rates_by_date,
+        )
         if transaction.operation == OperationType.buy:
             flow += quantity * price_brl + fees_brl
         elif transaction.operation == OperationType.sell:
@@ -503,15 +526,40 @@ async def rebuild_class_snapshots(
         effective_treasury_transactions.append(effective_tx)
         treasury_transactions_by_day[effective_date].append(effective_tx)
 
+    # Alinha data efetiva da Renda Fixa ao próximo dia útil (mesmo critério de
+    # _net_external_flow_for_day) para evitar pico/queda artificial em fins de semana.
+    effective_fixed_income_transactions: list[Transaction] = [
+        _clone_tx_for_date(transaction, _next_business_date(transaction.date))
+        for transaction in fixed_income_transactions
+    ]
+
+    tx_fx_rates_by_date = await load_transaction_usd_fx_rates(
+        db,
+        [*effective_market_transactions, *market_transactions],
+    )
+    if fx_rates_by_date:
+        for d_key, d_rate in fx_rates_by_date.items():
+            tx_fx_rates_by_date.setdefault(d_key, d_rate)
+
+    normalized_market_tickers = sorted(
+        {
+            normalize_b3_equity_ticker(
+                str(transaction.ticker).strip().upper(),
+                str(getattr(transaction.asset_type, "value", transaction.asset_type) or "").upper(),
+            )
+            for transaction in market_transactions
+        }
+    )
     actions_by_ticker = await load_global_corporate_actions_by_ticker(
         db,
-        [str(transaction.ticker) for transaction in market_transactions],
+        normalized_market_tickers,
     )
     actions_by_ticker = await apply_portfolio_corporate_fraction_settlements(
         db,
         portfolio_id=portfolio_id,
         actions_by_ticker=actions_by_ticker,
     )
+    treasury_alias_cache: dict[str, str] = {}
 
     return_states: dict[AssetType, ClassReturnState] = defaultdict(ClassReturnState)
     previous_cash_flow_by_class: dict[AssetType, Decimal] = defaultdict(lambda: _ZERO)
@@ -553,7 +601,10 @@ async def rebuild_class_snapshots(
             parsed = _asset_type(transaction.asset_type)
             if parsed not in SUPPORTED_CLASS_TWR_TYPES:
                 continue
-            quantity, price_brl, fees_brl = _operation_brl(transaction)
+            quantity, price_brl, fees_brl = _operation_brl(
+                transaction,
+                fx_rates_by_date=tx_fx_rates_by_date,
+            )
             if transaction.operation == OperationType.buy:
                 external_flows[parsed] += quantity * price_brl + fees_brl
             elif transaction.operation == OperationType.sell:
@@ -563,6 +614,7 @@ async def rebuild_class_snapshots(
             effective_market_transactions,
             actions_by_ticker,
             target_date=cursor,
+            fx_rates_by_date=tx_fx_rates_by_date,
         )
         open_by_class, realized_by_class = aggregate_class_positions(
             projected_positions.values()
@@ -681,7 +733,7 @@ async def rebuild_class_snapshots(
                     "daily_return_pct": daily_return,
                     "accumulated_return_pct": class_state.accumulated_return_pct,
                     "has_partial_prices": has_partial_prices,
-                    "return_is_estimated": True,
+                    "return_is_estimated": has_partial_prices,
                     "valuation_status": (
                         "pending_corporate_action_fraction"
                         if has_pending_fraction
@@ -724,19 +776,36 @@ async def rebuild_class_snapshots(
                 if cursor.weekday() >= 5
                 else cursor
             )
+            resolved_tickers_by_pos: dict[str, str] = {}
+            for position in open_positions:
+                raw_t = str(position.ticker).upper()
+                if raw_t not in treasury_alias_cache:
+                    canonical_t = None
+                    if isinstance(db, AsyncSession):
+                        try:
+                            canonical_t = await resolve_treasury_symbol(db, position.ticker)
+                        except Exception:
+                            canonical_t = None
+                    treasury_alias_cache[raw_t] = (
+                        canonical_t.strip().upper() if canonical_t else raw_t
+                    )
+                resolved_tickers_by_pos[raw_t] = treasury_alias_cache[raw_t]
+
             treasury_prices = await _load_treasury_prices_with_holiday_carry(
                 db,
-                (position.ticker for position in open_positions),
+                resolved_tickers_by_pos.values(),
                 price_date,
             )
             has_coverage = all(
-                str(position.ticker).upper() in treasury_prices
+                resolved_tickers_by_pos[str(position.ticker).upper()] in treasury_prices
                 for position in open_positions
             )
             market_value = _ZERO
             cost_basis = _ZERO
             for position in open_positions:
-                close = treasury_prices.get(str(position.ticker).upper())
+                close = treasury_prices.get(
+                    resolved_tickers_by_pos[str(position.ticker).upper()]
+                )
                 if close is not None:
                     market_value += position.quantity * close
                 cost_basis += position.cost
@@ -787,18 +856,18 @@ async def rebuild_class_snapshots(
             class_state = return_states[AssetType.RENDA_FIXA]
             coverage = await fixed_income_coverage_from_transactions(
                 db,
-                fixed_income_transactions,
+                effective_fixed_income_transactions,
                 cursor,
             )
             totals = await get_fixed_income_totals_from_transactions(
                 db,
-                fixed_income_transactions,
+                effective_fixed_income_transactions,
                 cursor,
             )
             market_value = _decimal(totals["current_value"])
             cost_basis = _decimal(totals["invested_amount"])
             external_flow = _net_external_flow_for_day(
-                fixed_income_transactions,
+                effective_fixed_income_transactions,
                 cursor,
             ).quantize(_MONEY)
             coverage_complete, return_is_estimated, valuation_status = (

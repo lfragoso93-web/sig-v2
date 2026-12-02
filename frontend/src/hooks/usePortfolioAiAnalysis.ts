@@ -55,6 +55,10 @@ export interface AssetContributionAllocation {
   suggested_amount: number
   suggested_quantity: number
   reason: string
+  price_source?: string
+  price_updated_at?: string | null
+  is_held_in_portfolio?: boolean
+  currency?: string
 }
 
 export interface ContributionSimulationResponse {
@@ -77,6 +81,101 @@ export interface AiQuestionResponse {
   metadata: AiExplanationMetadata
 }
 
+export interface PortfolioClassAssetSnapshot {
+  ticker: string
+  name: string
+  asset_type: string
+  currency: string
+  quantity: number
+  average_price_brl: number
+  current_price_brl: number | null
+  current_price_native: number | null
+  quote_updated_at: string | null
+  invested_value: number
+  current_value: number
+  variation_pct: number | null
+  weight_in_class_pct: number
+  weight_in_portfolio_pct: number
+  dividends_received: number
+  fundamentals_highlights: string[]
+  has_management_report: boolean
+  latest_report_title: string | null
+  latest_report_date: string | null
+}
+
+export interface PortfolioClassAiAnalysisResponse {
+  portfolio_id: number
+  portfolio_name: string
+  asset_type: string
+  label: string
+  reference_date: string
+  health_score: number
+  current_value: number
+  current_weight_pct: number
+  target_weight_pct: number | null
+  gap_weight_pct: number | null
+  rebalance_action: string
+  executive_summary: string
+  key_strengths: string[]
+  attention_points: string[]
+  action_plan: string
+  reports_coverage_summary: string
+  assets: PortfolioClassAssetSnapshot[]
+  metadata: AiExplanationMetadata
+}
+
+export interface PortfolioAssetPositionSummary {
+  is_held: boolean
+  quantity: number
+  average_price_brl: number
+  current_price_brl: number | null
+  current_price_native: number | null
+  currency: string
+  quote_updated_at: string | null
+  invested_value: number
+  current_value: number
+  variation_value: number
+  variation_pct: number | null
+  dividends_received: number
+  weight_in_class_pct: number
+  weight_in_portfolio_pct: number
+  class_label: string
+  class_current_weight_pct: number
+  class_target_weight_pct: number | null
+}
+
+export interface PortfolioAssetAiAnalysisResponse {
+  portfolio_id: number
+  portfolio_name: string
+  ticker: string
+  name: string
+  asset_type: string
+  currency: string
+  reference_date: string
+  score: number
+  verdict_label: string
+  position: PortfolioAssetPositionSummary
+  executive_summary: string
+  portfolio_fit_analysis: string
+  strengths: string[]
+  attention_points: string[]
+  report_confrontation: string[]
+  fundamentals_highlights: string[]
+  price_trend: Record<string, any>
+  dividend_outlook: Record<string, any>
+  latest_report_referenced: {
+    title?: string | null
+    reference_date?: string | null
+    delivery_date?: string | null
+    url?: string | null
+    excerpt_preview?: string | null
+  } | null
+  reports_count: number
+  news_count: number
+  reports_refresh_pending: boolean
+  metadata: AiExplanationMetadata
+}
+
 export function usePortfolioAiAnalysis(portfolioId: number | null) {
   return useQuery<PortfolioAiAnalysisResponse>({
     queryKey: ['portfolio-ai-analysis', portfolioId],
@@ -88,6 +187,41 @@ export function usePortfolioAiAnalysis(portfolioId: number | null) {
     },
     enabled: !!portfolioId,
     staleTime: 60 * 1000,
+  })
+}
+
+export function usePortfolioClassAiAnalysis(
+  portfolioId: number | null,
+  assetType: string | null,
+) {
+  return useQuery<PortfolioClassAiAnalysisResponse>({
+    queryKey: ['portfolio-class-ai-analysis', portfolioId, assetType],
+    queryFn: async () => {
+      const response = await api.get<PortfolioClassAiAnalysisResponse>(
+        `/portfolios/${portfolioId}/ai-analysis/class/${encodeURIComponent(assetType!)}`
+      )
+      return response.data
+    },
+    enabled: Boolean(portfolioId && assetType),
+    staleTime: 60 * 1000,
+  })
+}
+
+export function usePortfolioAssetAiAnalysis(
+  portfolioId: number | null,
+  ticker: string | null,
+) {
+  return useQuery<PortfolioAssetAiAnalysisResponse>({
+    queryKey: ['portfolio-asset-ai-analysis', portfolioId, ticker],
+    queryFn: async () => {
+      const response = await api.get<PortfolioAssetAiAnalysisResponse>(
+        `/portfolios/${portfolioId}/ai-analysis/asset/${encodeURIComponent(ticker!)}`
+      )
+      return response.data
+    },
+    enabled: Boolean(portfolioId && ticker),
+    staleTime: 60 * 1000,
+    refetchInterval: query => (query.state.data?.reports_refresh_pending ? 3500 : false),
   })
 }
 

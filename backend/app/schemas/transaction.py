@@ -32,6 +32,7 @@ class TransactionCreate(BaseModel):
     fees:       Optional[float] = 0.0
     date:       DateType
     currency:   Optional[str]  = "BRL"
+    fx_rate:    Optional[float] = None
     notes:      Optional[str]  = None
     fixed_income_contract_id: Optional[int] = None
     fixed_income_contract: Optional[FixedIncomeContractCreate] = None
@@ -66,6 +67,7 @@ class TransactionUpdate(BaseModel):
     fees:       Optional[float] = None
     date:       Optional[DateType]  = None
     currency:   Optional[str]   = None
+    fx_rate:    Optional[float] = None
     notes:      Optional[str]   = None
     fixed_income_contract_id: Optional[int] = None
     fixed_income_contract: Optional[FixedIncomeContractCreate] = None

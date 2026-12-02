@@ -23,7 +23,9 @@ from sqlalchemy import select
 from app.core.clock import SYSTEM_CLOCK, Clock
 from app.models.goal import Goal
 from app.schemas.goal import GoalCreate, GoalUpdate
-from app.services.portfolio_service import get_portfolio_summary
+from app.services.portfolio_summary_service import (
+    get_canonical_portfolio_summary as get_portfolio_summary,
+)
 from app.services.canonical_dividend_entitlement import EntitlementReason
 from app.services.canonical_dividend_entitlement_reader import (
     load_portfolio_dividend_entitlements,
@@ -251,12 +253,12 @@ async def _get_rentabilidade_atual(
     result = await db.execute(
         select(PortfolioSnapshot)
         .where(PortfolioSnapshot.portfolio_id == portfolio_id)
-        .order_by(PortfolioSnapshot.date.desc())
+        .order_by(PortfolioSnapshot.snapshot_date.desc())
         .limit(1)
     )
     snap = result.scalar_one_or_none()
-    if snap and hasattr(snap, 'total_return_pct'):
-        return float(snap.total_return_pct or 0.0)
+    if snap is not None and snap.accumulated_return_pct is not None:
+        return float(snap.accumulated_return_pct)
     return 0.0
 
 

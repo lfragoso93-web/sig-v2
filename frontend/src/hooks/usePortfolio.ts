@@ -19,6 +19,8 @@ export interface PositionItem {
   logo_url?: string | null
   quote_updated_at?: string | null
   proventos?: number
+  currency?: string
+  is_usd?: boolean
 }
 
 export interface PositionGroup {

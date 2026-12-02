@@ -31,12 +31,15 @@ from app.services.fixed_income_contract_service import (
 from app.services.corporate_action_position_reader import (
     load_global_corporate_actions_by_ticker,
 )
+from app.services.fx_rate_reader import load_usd_brl_rate_at_or_before
 from app.services.position_timeline_projection import (
     PositionMovement,
     PositionMovementKind,
     project_position_timeline,
 )
 from app.services.treasury_catalog_service import resolve_treasury_symbol
+
+_USD_ASSET_TYPES = {"STOCK", "ETF_INTERNACIONAL"}
 
 
 class TransactionWriteError(ValueError):
@@ -119,7 +122,7 @@ async def _current_quantity(
         return 0.0
 
     actions = ()
-    if asset_type in {"ACAO", "FII", "BDR", "ETF"}:
+    if asset_type in {"ACAO", "FII", "BDR", "ETF", "ETF_NACIONAL", "ETF_INTERNACIONAL", "STOCK"}:
         try:
             actions_by_ticker = await load_global_corporate_actions_by_ticker(
                 db,
@@ -162,6 +165,70 @@ async def _current_quantity(
         elif op == OperationType.sell.value:
             quantity -= val
     return max(quantity, 0.0)
+
+
+async def _current_fixed_income_principal(
+    db: AsyncSession,
+    portfolio_id: int,
+    ticker: str,
+    *,
+    exclude_tx_id: int | None = None,
+    as_of_date: date | None = None,
+) -> float:
+    stmt = select(
+        Transaction.operation,
+        Transaction.quantity,
+        Transaction.price,
+        Transaction.fees,
+    ).where(
+        Transaction.portfolio_id == portfolio_id,
+        func.lower(Transaction.ticker) == ticker.strip().lower(),
+        Transaction.asset_type == "RENDA_FIXA",
+    )
+    if exclude_tx_id is not None:
+        stmt = stmt.where(Transaction.id != exclude_tx_id)
+    if as_of_date is not None:
+        stmt = stmt.where(Transaction.date <= as_of_date)
+    stmt = stmt.order_by(Transaction.date.asc(), Transaction.id.asc())
+    result = await db.execute(stmt)
+    principal = 0.0
+    for row in result.all():
+        op_raw = row[0]
+        op = op_raw.value if isinstance(op_raw, OperationType) else str(op_raw).lower()
+        qty = float(row[1] or 0)
+        prc = float(row[2] or 0)
+        fees = float(row[3] or 0)
+        if op == OperationType.buy.value:
+            principal += qty * prc + fees
+        elif op == OperationType.sell.value:
+            principal = max(0.0, principal - qty * prc)
+    return max(principal, 0.0)
+
+
+async def _resolve_tx_fx_and_price_brl(
+    db: AsyncSession,
+    *,
+    asset_type: str,
+    currency: str,
+    tx_date: date,
+    price: float,
+    explicit_fx_rate: float | None,
+) -> tuple[float | None, float | None]:
+    is_usd = currency.upper() == "USD" or asset_type.upper() in _USD_ASSET_TYPES
+    if not is_usd:
+        return 1.0, round(float(price), 8)
+    if explicit_fx_rate is not None and float(explicit_fx_rate) > 0:
+        fx_val = float(explicit_fx_rate)
+        return fx_val, round(float(price) * fx_val, 8)
+    if isinstance(db, AsyncSession):
+        try:
+            persisted = await load_usd_brl_rate_at_or_before(db, tx_date)
+            if persisted is not None and persisted.rate > 0:
+                fx_val = float(persisted.rate)
+                return fx_val, round(float(price) * fx_val, 8)
+        except Exception:
+            pass
+    return None, None
 
 
 async def _add_catalog_asset_if_missing(
@@ -295,21 +362,37 @@ async def add_transaction_record(
                 await db.flush()
 
     if operation == OperationType.sell:
-        current_qty = await _current_quantity(
-            db,
-            portfolio_id,
-            ticker,
-            asset_type,
-            as_of_date=payload.date,
-        )
-        if payload.quantity > current_qty:
-            if math.isclose(payload.quantity, current_qty, rel_tol=1e-7, abs_tol=1e-7):
-                payload = payload.model_copy(update={"quantity": current_qty})
-            else:
+        if asset_type == "RENDA_FIXA":
+            # Renda Fixa usa quantity=1 e price=valor; validar por principal disponível
+            # evita bloquear resgates parciais subsequentes (1 - 1 = 0).
+            available_principal = await _current_fixed_income_principal(
+                db,
+                portfolio_id,
+                ticker,
+                as_of_date=payload.date,
+            )
+            requested_amount = float(payload.quantity) * float(payload.price)
+            if available_principal <= 0 and requested_amount > 0:
                 raise TransactionWriteError(
-                    f"Quantidade insuficiente para venda de {ticker}. "
-                    f"Posicao atual: {current_qty:.4f} | Tentativa: {payload.quantity:.4f}"
+                    f"Saldo insuficiente para resgate de {ticker}. "
+                    f"Principal disponivel: {available_principal:.2f} | Tentativa: {requested_amount:.2f}"
                 )
+        else:
+            current_qty = await _current_quantity(
+                db,
+                portfolio_id,
+                ticker,
+                asset_type,
+                as_of_date=payload.date,
+            )
+            if payload.quantity > current_qty:
+                if math.isclose(payload.quantity, current_qty, rel_tol=1e-7, abs_tol=1e-7):
+                    payload = payload.model_copy(update={"quantity": current_qty})
+                else:
+                    raise TransactionWriteError(
+                        f"Quantidade insuficiente para venda de {ticker}. "
+                        f"Posicao atual: {current_qty:.4f} | Tentativa: {payload.quantity:.4f}"
+                    )
 
     if payload.fixed_income_contract is not None:
         fixed_income_contract_id = await resolve_fixed_income_contract_for_write(
@@ -329,6 +412,15 @@ async def add_transaction_record(
             flush=flush,
         )
 
+    fx_rate_val, price_brl_val = await _resolve_tx_fx_and_price_brl(
+        db,
+        asset_type=asset_type,
+        currency=currency,
+        tx_date=payload.date,
+        price=payload.price,
+        explicit_fx_rate=getattr(payload, "fx_rate", None),
+    )
+
     transaction = Transaction(
         portfolio_id=portfolio_id,
         ticker=ticker,
@@ -336,6 +428,8 @@ async def add_transaction_record(
         operation=operation,
         quantity=payload.quantity,
         price=payload.price,
+        fx_rate=fx_rate_val,
+        price_brl=price_brl_val,
         fees=payload.fees or 0.0,
         date=payload.date,
         currency=currency,

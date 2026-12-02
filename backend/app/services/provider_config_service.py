@@ -14,16 +14,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.provider_registry import (
+    LLM_PROVIDER_IDS,
     PROVIDER_REGISTRY,
     ProviderId,
     decrypt_secret,
     encrypt_secret,
     mask_secret,
+    set_runtime_active_llm_provider,
+    set_runtime_llm_model_override,
+    set_runtime_provider_enabled_override,
     set_runtime_provider_key_override,
 )
 from app.core.provider_status import ProviderStatus
 from app.models.audit_log import AuditAction
 from app.models.provider_configuration import ProviderConfiguration
+from app.models.system_config import SystemConfig
 from app.schemas.provider_config import (
     ProviderConfigResponse,
     ProviderConfigUpdate,
@@ -78,7 +83,7 @@ class ProviderConfigService:
 
     @staticmethod
     async def sync_runtime_key_overrides(db: AsyncSession) -> None:
-        """Carrega overrides de API keys salvos no banco para cache em mem?ria."""
+        """Carrega overrides de API keys e seleção de LLM salvos no banco para cache em memória."""
         stmt = select(ProviderConfiguration)
         result = await db.execute(stmt)
         db_configs = {cfg.provider_id: cfg for cfg in result.scalars().all()}
@@ -86,6 +91,23 @@ class ProviderConfigService:
             db_cfg = db_configs.get(p_id.value)
             db_key = decrypt_secret(db_cfg.api_key_encrypted) if db_cfg else None
             set_runtime_provider_key_override(p_id, db_key)
+            set_runtime_provider_enabled_override(
+                p_id, db_cfg.is_enabled if db_cfg is not None else None
+            )
+            if p_id in LLM_PROVIDER_IDS:
+                custom_model = (
+                    str(db_cfg.custom_headers.get("model") or "").strip()
+                    if db_cfg and isinstance(db_cfg.custom_headers, dict)
+                    else None
+                )
+                set_runtime_llm_model_override(p_id, custom_model or None)
+        active_llm_res = await db.execute(
+            select(SystemConfig).where(SystemConfig.key == "ai_active_llm_provider")
+        )
+        active_llm_cfg = active_llm_res.scalar_one_or_none()
+        set_runtime_active_llm_provider(
+            active_llm_cfg.value if active_llm_cfg else "auto"
+        )
         ProviderConfigService._runtime_keys_synced = True
         ProviderConfigService._runtime_keys_synced_at = time.monotonic()
         ProviderConfigService._runtime_keys_version = (
@@ -343,10 +365,24 @@ class ProviderConfigService:
 
         await db.commit()
         await db.refresh(db_cfg)
+        runtime_changed = False
         if data.new_api_key is not None:
             set_runtime_provider_key_override(
                 pid_enum, decrypt_secret(db_cfg.api_key_encrypted)
             )
+            runtime_changed = True
+        if data.is_enabled is not None:
+            set_runtime_provider_enabled_override(pid_enum, db_cfg.is_enabled)
+            runtime_changed = True
+        if data.custom_headers is not None and pid_enum in LLM_PROVIDER_IDS:
+            custom_model = (
+                str(db_cfg.custom_headers.get("model") or "").strip()
+                if isinstance(db_cfg.custom_headers, dict)
+                else ""
+            )
+            set_runtime_llm_model_override(pid_enum, custom_model or None)
+            runtime_changed = True
+        if runtime_changed:
             version = await ProviderConfigService._bump_runtime_keys_version()
             if version is not None:
                 ProviderConfigService._runtime_keys_version = version
@@ -393,6 +429,8 @@ class ProviderConfigService:
             await db.delete(db_cfg)
             await db.commit()
             set_runtime_provider_key_override(provider_id, None)
+            set_runtime_provider_enabled_override(provider_id, None)
+            set_runtime_llm_model_override(provider_id, None)
             version = await ProviderConfigService._bump_runtime_keys_version()
             if version is not None:
                 ProviderConfigService._runtime_keys_version = version
@@ -468,6 +506,29 @@ class ProviderConfigService:
             headers["X-Finnhub-Token"] = effective.api_key
         elif pid_enum == ProviderId.TIINGO and effective.api_key:
             headers["Authorization"] = f"Token {effective.api_key}"
+        elif pid_enum == ProviderId.GEMINI and effective.api_key:
+            headers["x-goog-api-key"] = effective.api_key
+        elif pid_enum in {
+            ProviderId.GROQ,
+            ProviderId.OPENAI,
+            ProviderId.OPENROUTER,
+        } and effective.api_key:
+            headers["Authorization"] = f"Bearer {effective.api_key}"
+
+        if pid_enum in LLM_PROVIDER_IDS and not effective.api_key:
+            latency_ms = (time.perf_counter() - start_time) * 1000
+            msg = "Nenhuma API Key configurada para este provedor de IA."
+            await ProviderConfigService._persist_health_check(
+                db, provider_id, ProviderStatus.PROVIDER_ERROR, now, msg
+            )
+            return ProviderTestResponse(
+                provider_id=provider_id,
+                success=False,
+                status=ProviderStatus.PROVIDER_ERROR.value,
+                latency_ms=round(latency_ms, 2),
+                message=msg,
+                tested_at=now,
+            )
 
         try:
             async with httpx.AsyncClient(

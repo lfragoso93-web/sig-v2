@@ -547,6 +547,7 @@ async def get_asset_analysis(
         reports=reports_list,
         latest_report_excerpt=latest_report_excerpt,
         news=news_list,
+        db=db,
     )
 
     return {

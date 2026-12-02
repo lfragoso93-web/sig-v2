@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
+from app.services.fx_rate_reader import load_latest_usd_brl_rate
 from app.services.persisted_current_price_query_service import (
     get_persisted_current_prices,
 )
@@ -41,6 +42,13 @@ async def get_portfolio_performance(
     ]
     current_prices = await get_persisted_current_prices(db, priced_tickers)
 
+    has_usd = any(bool(position.get("is_usd")) for position in positions)
+    fx_today = 1.0
+    if has_usd:
+        persisted_fx = await load_latest_usd_brl_rate(db)
+        if persisted_fx is not None and persisted_fx.rate > 0:
+            fx_today = float(persisted_fx.rate)
+
     asset_names: dict[str, str] = {}
     if priced_tickers:
         asset_stmt = select(Asset.ticker, Asset.name).where(Asset.ticker.in_(priced_tickers))
@@ -63,7 +71,13 @@ async def get_portfolio_performance(
             asset_type if isinstance(asset_type, str) else str(asset_type.value)
         )
         invested = float(position.get("total_invested") or 0)
-        current_price = current_prices.get(ticker)
+        raw_price = current_prices.get(ticker)
+        is_usd = bool(position.get("is_usd"))
+        current_price = (
+            raw_price * fx_today
+            if (raw_price is not None and is_usd)
+            else raw_price
+        )
 
         if current_price is not None:
             current_value = quantity * current_price
@@ -102,9 +116,9 @@ async def get_portfolio_performance(
     )
 
     return {
-        "total_invested": summary["total_invested"],
-        "total_current_value": summary["current_value"],
-        "total_gain": summary["total_gain"],
-        "total_gain_pct": summary["total_gain_pct"],
+        "total_invested": summary.get("total_investido", summary.get("total_invested", 0.0)),
+        "total_current_value": summary.get("total_patrimonio", summary.get("current_value", 0.0)),
+        "total_gain": summary.get("variacao_valor", summary.get("total_gain", 0.0)),
+        "total_gain_pct": summary.get("variacao_percentual", summary.get("total_gain_pct", 0.0)),
         "positions": items,
     }

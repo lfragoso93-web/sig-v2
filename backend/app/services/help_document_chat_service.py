@@ -3,22 +3,16 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
-import logging
 import math
 from pathlib import Path
 import re
 import unicodedata
 
-import httpx
-
-from app.core.config import settings
 from app.schemas.help_chat import (
     HelpChatResponse,
     HelpChatRouteSuggestion,
     HelpChatSource,
 )
-
-logger = logging.getLogger(__name__)
 
 _ALLOWED_DOCUMENTS = (
     ("DOCUMENTACAO_DO_SISTEMA.md", "Manual do sistema"),
@@ -318,6 +312,7 @@ def _suggest_routes(
 async def _synthesize_answer_with_llm(
     question: str,
     sources: list[HelpChatSource],
+    db: object | None = None,
 ) -> str | None:
     if not sources:
         return None
@@ -349,98 +344,24 @@ async def _synthesize_answer_with_llm(
         "estritamente às funcionalidades, regras financeiras e navegação da interface."
     )
 
-    user_prompt = (
-        f"{system_instruction}\n\n"
-        f"--- CONTEXTO DA DOCUMENTAÇÃO OFICIAL ---\n{context_text}\n\n"
-        f"--- PERGUNTA DO USUÁRIO ---\n{question}\n\n"
-        "Resposta:"
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from app.services.llm_synthesis_client import llm_synthesis_client
+
+    llm_res = await llm_synthesis_client.synthesize_text(
+        system_prompt=system_instruction,
+        user_prompt=(
+            f"--- CONTEXTO DA DOCUMENTAÇÃO OFICIAL ---\n{context_text}\n\n"
+            f"--- PERGUNTA DO USUÁRIO ---\n{question}\n\n"
+            "Resposta:"
+        ),
+        max_tokens=800,
+        temperature=0.2,
+        timeout_seconds=10.0,
+        context_label="help-chat",
+        db=db if isinstance(db, AsyncSession) else None,
     )
-
-    gemini_key = getattr(settings, "GEMINI_API_KEY", None)
-    if gemini_key:
-        try:
-            model = getattr(settings, "GEMINI_MODEL", "gemini-2.5-flash")
-            url = (
-                f"https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{model}:generateContent"
-            )
-            headers = {"x-goog-api-key": gemini_key}
-            payload = {
-                "contents": [
-                    {
-                        "role": "user",
-                        "parts": [{"text": user_prompt}],
-                    }
-                ],
-                "generationConfig": {
-                    "temperature": 0.2,
-                    "maxOutputTokens": 800,
-                },
-            }
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.post(url, headers=headers, json=payload)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    candidates = data.get("candidates", [])
-                    if candidates:
-                        parts = candidates[0].get("content", {}).get(
-                            "parts", []
-                        )
-                        if parts and "text" in parts[0]:
-                            text = parts[0]["text"].strip()
-                            if text:
-                                return text
-                logger.warning(
-                    "Gemini API returned status %s: %s",
-                    resp.status_code,
-                    resp.text[:200],
-                )
-        except Exception as exc:
-            logger.warning(
-                "Falha ao consultar Gemini API para help chat: %s", exc
-            )
-
-    groq_key = getattr(settings, "GROQ_API_KEY", None)
-    if groq_key:
-        try:
-            model = getattr(settings, "GROQ_MODEL", "llama-3.3-70b-versatile")
-            url = "https://api.groq.com/openai/v1/chat/completions"
-            headers = {"Authorization": f"Bearer {groq_key}"}
-            payload = {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": system_instruction},
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Contexto:\n{context_text}\n\n"
-                            f"Pergunta: {question}"
-                        ),
-                    },
-                ],
-                "temperature": 0.2,
-                "max_tokens": 800,
-            }
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.post(url, headers=headers, json=payload)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    choices = data.get("choices", [])
-                    if choices:
-                        content = choices[0].get("message", {}).get(
-                            "content", ""
-                        ).strip()
-                        if content:
-                            return content
-                logger.warning(
-                    "Groq API returned status %s: %s",
-                    resp.status_code,
-                    resp.text[:200],
-                )
-        except Exception as exc:
-            logger.warning(
-                "Falha ao consultar Groq API para help chat: %s", exc
-            )
+    if llm_res and llm_res.text:
+        return llm_res.text
 
     return None
 
@@ -588,7 +509,10 @@ class HelpDocumentChatService:
         )
 
     async def answer_async(
-        self, question: str, limit: int = 3
+        self,
+        question: str,
+        limit: int = 3,
+        db: object | None = None,
     ) -> HelpChatResponse:
         sources, _ = self._retrieve_sources(question, limit=limit)
         if not sources:
@@ -601,7 +525,7 @@ class HelpDocumentChatService:
 
         routes = _suggest_routes(question, sources)
 
-        llm_answer = await _synthesize_answer_with_llm(question, sources)
+        llm_answer = await _synthesize_answer_with_llm(question, sources, db=db)
         if llm_answer:
             return HelpChatResponse(
                 answer=llm_answer,

@@ -1,6 +1,7 @@
 """Leitores DB-first para cotações cambiais persistidas."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.fx_rate import FxRate
 
 USD_BRL_PAIR = "USD-BRL"
+_USD_ASSET_TYPES = {"STOCK", "ETF_INTERNACIONAL"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,3 +104,39 @@ async def load_latest_usd_brl_rate(db: AsyncSession) -> PersistedFxRate | None:
     """Atalho canônico para a última cotação USD/BRL persistida."""
 
     return await load_latest_fx_rate(db, pair=USD_BRL_PAIR)
+
+
+def is_usd_transaction(tx: object) -> bool:
+    """Indica se a transação é denominada em USD."""
+
+    currency = str(getattr(tx, "currency", "BRL") or "BRL").strip().upper()
+    raw_type = getattr(tx, "asset_type", "")
+    asset_type = str(getattr(raw_type, "value", raw_type) or "").strip().upper()
+    return currency == "USD" or asset_type in _USD_ASSET_TYPES
+
+
+async def load_transaction_usd_fx_rates(
+    db: AsyncSession,
+    transactions: Iterable[object],
+) -> dict[date, Decimal]:
+    """Resolve cotações USD/BRL históricas persistidas para transações sem ``fx_rate``.
+
+    Retorna dicionário vazio sem executar consultas quando todas as transações
+    estão em BRL ou já possuem ``fx_rate`` positivo persistido.
+    """
+
+    needed_dates: set[date] = set()
+    for tx in transactions:
+        if not is_usd_transaction(tx):
+            continue
+        saved_rate = getattr(tx, "fx_rate", None)
+        has_saved_rate = saved_rate is not None and Decimal(str(saved_rate or 0)) > 0
+        tx_date = getattr(tx, "date", None)
+        if not has_saved_rate and isinstance(tx_date, date):
+            needed_dates.add(tx_date)
+
+    if not needed_dates:
+        return {}
+
+    resolved = await load_usd_brl_rates_for_dates(db, sorted(needed_dates))
+    return {target_date: row.rate for target_date, row in resolved.items()}

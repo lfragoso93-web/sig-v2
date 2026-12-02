@@ -63,10 +63,26 @@ class AssetPortfolioInsightService:
         # 5. Construir dados de posição na carteira
         if target_pos and target_group:
             qty = float(target_pos.get("quantity") or 0.0)
-            avg_price = float(target_pos.get("average_price") or 0.0)
+            avg_price = float(
+                target_pos.get("average_price_brl")
+                if target_pos.get("average_price_brl") is not None
+                else (target_pos.get("average_price") or 0.0)
+            )
             inv_value = float(target_pos.get("invested_value") or (qty * avg_price))
-            cur_price = float(target_pos.get("current_price") or 0.0)
-            cur_value = float(target_pos.get("current_value") or (qty * cur_price))
+            raw_cur_price = (
+                target_pos.get("current_price_brl")
+                if target_pos.get("current_price_brl") is not None
+                else target_pos.get("current_price")
+            )
+            cur_price = float(raw_cur_price or 0.0)
+            raw_cur_value = target_pos.get("current_value")
+            if raw_cur_value is not None:
+                cur_value = float(raw_cur_value)
+            elif raw_cur_price is not None:
+                cur_value = qty * cur_price
+            else:
+                # Sem cotação: mantém custo como base neutra (alinhado ao summary.v2/positions)
+                cur_value = inv_value
             proventos = float(target_pos.get("proventos") or 0.0)
 
             cap_gain_val = cur_value - inv_value
@@ -84,7 +100,11 @@ class AssetPortfolioInsightService:
             grp_total = float(target_group.get("total_value") or 0.0)
             class_weight = (cur_value / grp_total * 100.0) if grp_total > 0 else 0.0
 
-            class_name = str(target_group.get("asset_type", ""))
+            class_name = str(
+                target_group.get("asset_type")
+                or target_pos.get("asset_type")
+                or ""
+            )
             class_label = str(target_group.get("label", class_name))
             class_cur_alloc = (
                 (grp_total / total_portfolio_value * 100.0)

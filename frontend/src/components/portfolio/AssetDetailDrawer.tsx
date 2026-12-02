@@ -30,7 +30,7 @@ import { useTransactions } from '@/hooks/useTransactions'
 import AssetLogo from '@/components/ui/AssetLogo'
 import { useDividends } from '@/hooks/useDividends'
 import { formatReferenceDate } from '@/utils/portfolioSummary'
-import { formatBRL, formatDate } from '@/utils/format'
+import { formatBRL, formatDate, fmtMoney } from '@/utils/format'
 import type { PositionGroup } from '@/hooks/usePortfolio'
 
 export interface AssetDetailDrawerProps {
@@ -141,6 +141,12 @@ export default function AssetDetailDrawer({
     HISTORY_PERIODS.find(period => period.days === historyDays)?.label ?? `${historyDays}d`
 
   const position = portfolioInsight?.position
+  const resolvedAssetType = (asset?.asset_type ?? assetDetail?.asset_type ?? '').toUpperCase()
+  const assetCurrency = (
+    assetDetail?.currency
+    ?? asset?.currency
+    ?? (resolvedAssetType === 'STOCK' || resolvedAssetType === 'ETF_INTERNACIONAL' ? 'USD' : 'BRL')
+  ).toUpperCase()
   const aiInsights = portfolioInsight?.ai_insights
   const fii = enrichment?.fii_indicators
   const stock = enrichment?.stock_fundamentals
@@ -362,7 +368,7 @@ export default function AssetDetailDrawer({
             {assetDetail?.current_price != null && (
               <div style={{ textAlign: 'left' }} className="sm:text-right">
                 <div style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--color-text)' }}>
-                  {formatBRL(assetDetail.current_price)}
+                  {fmtMoney(assetDetail.current_price, assetCurrency)}
                 </div>
                 <div
                   style={{
@@ -835,14 +841,14 @@ export default function AssetDetailDrawer({
                       >
                         <div>
                           <div style={{ fontWeight: 600, color: 'var(--color-text)', marginBottom: 2 }}>
-                            {tx.operation.toUpperCase()} {tx.quantity} @ {formatBRL(tx.price)}
+                            {tx.operation.toUpperCase()} {tx.quantity} @ {fmtMoney(tx.price, tx.currency || assetCurrency)}
                           </div>
                           <div style={{ color: 'var(--color-text-muted)' }}>
                             {formatDate(tx.date)}
                           </div>
                         </div>
                         <div style={{ fontWeight: 600, color: 'var(--color-text)', textAlign: 'right' }}>
-                          {formatBRL(tx.quantity * tx.price)}
+                          {fmtMoney(tx.quantity * tx.price, tx.currency || assetCurrency)}
                         </div>
                       </div>
                     ))}
@@ -1035,14 +1041,14 @@ export default function AssetDetailDrawer({
                           >
                             <div>
                               <div style={{ fontWeight: 600, color: 'var(--color-text)', marginBottom: 2 }}>
-                                {tx.operation.toUpperCase()} {tx.quantity} @ {formatBRL(tx.price)}
+                                {tx.operation.toUpperCase()} {tx.quantity} @ {fmtMoney(tx.price, tx.currency || assetCurrency)}
                               </div>
                               <div style={{ color: 'var(--color-text-muted)' }}>
                                 {formatDate(tx.date)}
                               </div>
                             </div>
                             <div style={{ fontWeight: 600, color: 'var(--color-text)', textAlign: 'right' }}>
-                              {formatBRL(tx.quantity * tx.price)}
+                              {fmtMoney(tx.quantity * tx.price, tx.currency || assetCurrency)}
                             </div>
                           </div>
                         ))}
