@@ -1091,7 +1091,6 @@ class PortfolioAiAnalysisService:
         rep_payload = await asset_reports_and_news_service.get_cached_reports_and_news(
             clean_ticker, asset_type=pos_type, enrichment=enrichment
         )
-        reports_refresh_pending = False
         if rep_payload is None:
             reports_refresh_pending = True
             try:
@@ -1106,6 +1105,8 @@ class PortfolioAiAnalysisService:
             except RuntimeError:
                 pass
             rep_payload = {}
+        else:
+            reports_refresh_pending = bool(rep_payload.get("refresh_pending"))
 
         reports = list(rep_payload.get("reports") or [])
         latest_report_excerpt = rep_payload.get("latest_report_excerpt")

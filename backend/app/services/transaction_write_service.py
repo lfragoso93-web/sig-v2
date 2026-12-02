@@ -201,7 +201,7 @@ async def _current_fixed_income_principal(
         if op == OperationType.buy.value:
             principal += qty * prc + fees
         elif op == OperationType.sell.value:
-            principal -= qty * prc
+            principal = max(0.0, principal - qty * prc)
     return max(principal, 0.0)
 
 
