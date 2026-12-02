@@ -466,36 +466,63 @@ def plan_asset_dividend_deduplication(
             continue
         non_shadowed.append(snap)
 
-    # 5. Agrupamento de pares duplicados restantes (Union-Find por componente conexo)
-    parent: dict[int, int] = {s.id: s.id for s in non_shadowed}
-    pair_reasons: dict[tuple[int, int], str] = {}
+    # 5. Agrupamento conservador em cliques (sem transitividade):
+    #    ordena por prioridade de sobrevivente (registros datados oficiais primeiro) e
+    #    só agrupa um evento em um cluster se ele for compatível com TODOS os membros
+    #    já presentes no cluster. Se um registro sem payment_date casar com múltiplas
+    #    parcelas distintas, resolve 1-para-1 em um único cluster sem jamais fundir
+    #    parcelas legítimas entre si.
+    ranked_all = sorted(non_shadowed, key=_survivor_rank)
+    clusters_list: list[list[EventSnapshot]] = []
+    cluster_reasons: dict[tuple[int, int], str] = {}
 
-    def _find(x: int) -> int:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
+    for snap in ranked_all:
+        compatible_indices: list[int] = []
+        matched_reasons_by_idx: dict[int, str] = {}
+        for idx, members in enumerate(clusters_list):
+            reasons_for_members: list[str] = []
+            all_compatible = True
+            for member in members:
+                if abs((snap.ex_date - member.ex_date).days) > _YAHOO_SHADOW_DAY_WINDOW:
+                    all_compatible = False
+                    break
+                reason = match_duplicate_pair(member, snap, asset_type=asset_type)
+                if reason is None:
+                    all_compatible = False
+                    break
+                reasons_for_members.append(reason)
+            if all_compatible and reasons_for_members:
+                compatible_indices.append(idx)
+                matched_reasons_by_idx[idx] = reasons_for_members[0]
 
-    def _union(x: int, y: int) -> None:
-        rx, ry = _find(x), _find(y)
-        if rx != ry:
-            parent[ry] = rx
+        if not compatible_indices:
+            clusters_list.append([snap])
+            continue
 
-    ordered = sorted(non_shadowed, key=lambda s: (s.ex_date, s.id))
-    for i, left in enumerate(ordered):
-        for right in ordered[i + 1:]:
-            if (right.ex_date - left.ex_date).days > _YAHOO_SHADOW_DAY_WINDOW:
-                break
-            reason = match_duplicate_pair(left, right, asset_type=asset_type)
-            if reason is not None:
-                _union(left.id, right.id)
-                pair_reasons[(min(left.id, right.id), max(left.id, right.id))] = reason
+        # Se compatível com mais de um cluster (ex.: linha B3 sem payment_date frente a
+        # 2 parcelas BRAPI com datas de pagamento distintas), escolhe 1-para-1 o primeiro
+        # cluster que ainda não contenha registro da mesma fonte; se todos já tiverem,
+        # mantém separado para evitar falsa exclusão.
+        target_idx: int | None = None
+        if len(compatible_indices) == 1:
+            target_idx = compatible_indices[0]
+        else:
+            for idx in compatible_indices:
+                if all(m.source != snap.source for m in clusters_list[idx]):
+                    target_idx = idx
+                    break
 
-    clusters: dict[int, list[EventSnapshot]] = defaultdict(list)
-    for snap in ordered:
-        clusters[_find(snap.id)].append(snap)
+        if target_idx is None:
+            clusters_list.append([snap])
+            continue
 
-    for cluster in clusters.values():
+        head_id = clusters_list[target_idx][0].id
+        clusters_list[target_idx].append(snap)
+        cluster_reasons[(min(head_id, snap.id), max(head_id, snap.id))] = (
+            matched_reasons_by_idx[target_idx]
+        )
+
+    for cluster in clusters_list:
         if len(cluster) < 2:
             continue
         ranked = sorted(cluster, key=_survivor_rank)
@@ -503,15 +530,8 @@ def plan_asset_dividend_deduplication(
         losers = ranked[1:]
         for loser in losers:
             reason = (
-                pair_reasons.get((min(survivor.id, loser.id), max(survivor.id, loser.id)))
-                or next(
-                    (
-                        r
-                        for (a, b), r in pair_reasons.items()
-                        if loser.id in (a, b)
-                    ),
-                    "cross_source_duplicate",
-                )
+                cluster_reasons.get((min(survivor.id, loser.id), max(survivor.id, loser.id)))
+                or "cross_source_duplicate"
             )
             delete_ids[loser.id] = reason
             merge_into[survivor.id].append(loser.id)

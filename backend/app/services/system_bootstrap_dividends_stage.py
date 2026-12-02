@@ -214,12 +214,14 @@ async def _upsert_parsed_events(
             )
             target_val = _quantize_val(target_row.value_per_unit) or Decimal("0")
             target_src = str(target_row.source or "").strip().lower()
+            incoming_rank = _SOURCE_PRECEDENCE.get(norm_source, 9)
+            target_rank = _SOURCE_PRECEDENCE.get(target_src, 9)
             should_update_val = (
                 val_dec != target_val
+                and incoming_rank <= target_rank
                 and (
                     norm_source == target_src
-                    or _SOURCE_PRECEDENCE.get(norm_source, 9)
-                    < _SOURCE_PRECEDENCE.get(target_src, 9)
+                    or incoming_rank < target_rank
                     or _precision_digits(val_dec) > _precision_digits(target_val)
                 )
             )

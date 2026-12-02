@@ -459,3 +459,110 @@ async def test_upsert_parsed_events_reconciles_b3_brapi_and_replaces_yahoo(
     assert rows[0].source == "b3"
     assert rows[0].payment_date == date(2026, 3, 25)
     assert Decimal(str(rows[0].value_per_unit)) == Decimal("0.10123456")
+
+
+@pytest.mark.asyncio
+async def test_undated_b3_row_never_merges_two_distinct_dated_installments(
+    db: AsyncSession,
+) -> None:
+    petr = Asset(ticker="PETR4", name="Petrobras", asset_type="ACAO", currency="BRL")
+    db.add(petr)
+    await db.flush()
+
+    db.add_all(
+        [
+            AssetDividend(
+                asset_id=petr.id,
+                record_date=date(2025, 4, 16),
+                ex_date=date(2025, 4, 17),
+                payment_date=date(2025, 5, 20),
+                dividend_type=DividendType.DIVIDENDO,
+                value_per_unit=Decimal("0.55000000"),
+                source="brapi",
+            ),
+            AssetDividend(
+                asset_id=petr.id,
+                record_date=date(2025, 4, 16),
+                ex_date=date(2025, 4, 17),
+                payment_date=date(2025, 6, 20),
+                dividend_type=DividendType.DIVIDENDO,
+                value_per_unit=Decimal("0.55000000"),
+                source="brapi",
+            ),
+            AssetDividend(
+                asset_id=petr.id,
+                record_date=date(2025, 4, 16),
+                ex_date=date(2025, 4, 17),
+                payment_date=None,
+                dividend_type=DividendType.DIVIDENDO,
+                value_per_unit=Decimal("0.55000000"),
+                source="b3",
+            ),
+        ]
+    )
+    await db.commit()
+
+    report = await cleanup_duplicate_dividends(db, dry_run=False)
+    assert report["rows_deleted"] == 1
+
+    remaining = (
+        await db.execute(
+            select(AssetDividend)
+            .where(AssetDividend.asset_id == petr.id)
+            .order_by(AssetDividend.payment_date.asc())
+        )
+    ).scalars().all()
+    assert len(remaining) == 2
+    assert [r.payment_date for r in remaining] == [date(2025, 5, 20), date(2025, 6, 20)]
+
+
+@pytest.mark.asyncio
+async def test_brapi_does_not_overwrite_official_b3_amount_even_with_more_decimals(
+    db: AsyncSession,
+) -> None:
+    vale = Asset(ticker="VALE3", name="Vale", asset_type="ACAO", currency="BRL")
+    db.add(vale)
+    await db.commit()
+
+    await _upsert_parsed_events(
+        db,
+        asset_id=vale.id,
+        asset_type="ACAO",
+        source="b3",
+        raw_rows=(
+            {
+                "lastDatePrior": "2026-04-10",
+                "rate": "0.12",
+                "label": "DIVIDENDO",
+                "eventCategory": "cash",
+            },
+        ),
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 12, 31),
+    )
+
+    await _upsert_parsed_events(
+        db,
+        asset_id=vale.id,
+        asset_type="ACAO",
+        source="brapi",
+        raw_rows=(
+            {
+                "lastDatePrior": "2026-04-10",
+                "paymentDate": "2026-04-28",
+                "rate": "0.123456",
+                "label": "DIVIDENDO",
+                "eventCategory": "cash",
+            },
+        ),
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 12, 31),
+    )
+
+    rows = (
+        await db.execute(select(AssetDividend).where(AssetDividend.asset_id == vale.id))
+    ).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].source == "b3"
+    assert rows[0].payment_date == date(2026, 4, 28)
+    assert Decimal(str(rows[0].value_per_unit)) == Decimal("0.12000000")

@@ -90,13 +90,13 @@ export default function DividendDeduplicationPanel() {
   })
 
   const cleanupMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (auditedTicker: string | null) =>
       api
         .post<DeduplicationReport>('/admin/dividends/deduplicate', null, {
           params: {
             dry_run: false,
             rebuild_snapshots: rebuildSnapshots,
-            ticker: tickerFilter.trim().toUpperCase() || undefined,
+            ticker: auditedTicker || undefined,
             sample_limit: 50,
           },
         })
@@ -127,7 +127,11 @@ export default function DividendDeduplicationPanel() {
         <input
           type="text"
           value={tickerFilter}
-          onChange={e => setTickerFilter(e.target.value.toUpperCase())}
+          onChange={e => {
+            setTickerFilter(e.target.value.toUpperCase())
+            setReport(null)
+            setErrorMsg(null)
+          }}
           placeholder="Ticker opcional (ex.: WEGE3, MTRE3)"
           className="input text-xs w-56"
         />
@@ -145,7 +149,7 @@ export default function DividendDeduplicationPanel() {
         {report?.dry_run && hasPendingActions && (
           <button
             type="button"
-            onClick={() => cleanupMutation.mutate()}
+            onClick={() => cleanupMutation.mutate(report.filter_ticker)}
             disabled={isBusy}
             className="btn btn-primary text-xs px-3 py-1.5"
           >

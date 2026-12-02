@@ -105,4 +105,36 @@ describe('DividendDeduplicationPanel', () => {
       }),
     )
   })
+
+  it('invalidates the audited report when ticker filter changes so scope cannot drift', async () => {
+    mockedApi.get.mockResolvedValueOnce({
+      data: {
+        dry_run: true,
+        filter_ticker: 'WEGE3',
+        total_asset_dividends_scanned: 10,
+        assets_scanned: 1,
+        affected_assets_count: 1,
+        rows_to_delete: 2,
+        rows_to_reclassify: 0,
+        reasons_breakdown: { cross_source_duplicate: 2 },
+        affected_portfolio_ids: [1],
+        per_ticker: [],
+        samples: [],
+      },
+    } as never)
+
+    renderPanel()
+
+    const input = screen.getByPlaceholderText(/Ticker opcional/i)
+    fireEvent.change(input, { target: { value: 'WEGE3' } })
+    fireEvent.click(screen.getByText(/Auditar duplicatas/i))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Aplicar limpeza \(2 duplicatas\)/i)).toBeDefined()
+    })
+
+    // Limpar o input deve invalidar a auditoria anterior e ocultar o botão de limpeza
+    fireEvent.change(input, { target: { value: '' } })
+    expect(screen.queryByText(/Aplicar limpeza/i)).toBeNull()
+  })
 })
