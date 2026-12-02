@@ -292,17 +292,20 @@ def match_duplicate_pair(
     ):
         return None
 
+    # Nunca mesclar componentes irmãos de um mesmo grupo agregado (slots distintos),
+    # seja entre fontes ou na mesma fonte (mesmo se um adquirir payment_date antes do outro)
+    left_comp = _aggregate_component_group_and_slot(left.raw_payload)
+    right_comp = _aggregate_component_group_and_slot(right.raw_payload)
+    if (
+        left_comp is not None
+        and right_comp is not None
+        and left_comp[0] == right_comp[0]
+        and left_comp[1] != right_comp[1]
+    ):
+        return None
+
     # Duplicata entre fontes autoritativas distintas (ex.: b3 vs brapi)
     if left.source != right.source:
-        left_comp = _aggregate_component_group_and_slot(left.raw_payload)
-        right_comp = _aggregate_component_group_and_slot(right.raw_payload)
-        if (
-            left_comp is not None
-            and right_comp is not None
-            and left_comp[0] == right_comp[0]
-            and left_comp[1] != right_comp[1]
-        ):
-            return None
         if not _dates_close_for_event(left, right, _CROSS_SOURCE_EX_DAY_WINDOW):
             return None
         if (
@@ -342,15 +345,6 @@ def match_duplicate_pair(
     # Caso 2: ambos têm exatamente a mesma payment_date (ou ambos None),
     # approved_on compatível e valor alterado dentro da faixa de atualização Selic/precisão
     if left.payment_date == right.payment_date:
-        left_comp = _aggregate_component_group_and_slot(left.raw_payload)
-        right_comp = _aggregate_component_group_and_slot(right.raw_payload)
-        if (
-            left_comp is not None
-            and right_comp is not None
-            and left_comp[0] == right_comp[0]
-            and left_comp[1] != right_comp[1]
-        ):
-            return None
         if _values_within_tolerance(
             left.value_per_unit,
             right.value_per_unit,

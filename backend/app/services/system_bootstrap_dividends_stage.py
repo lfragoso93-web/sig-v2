@@ -20,6 +20,7 @@ from app.models.dividend_enums import DividendType
 from app.models.transaction import Transaction
 from app.services.dividend_deduplication_service import (
     _AGGREGATE_COMPONENT_GROUP_KEY,
+    _CASH_EVENT_TYPES,
     EventSnapshot,
     filter_incoming_batch_aggregates,
     reconcile_incoming_event_against_existing,
@@ -392,6 +393,22 @@ async def _upsert_parsed_events(
     return created, updated, unchanged
 
 
+def _has_cash_events_in_window(
+    raw_rows: tuple[dict, ...],
+    start_date: date,
+    end_date: date,
+) -> bool:
+    for raw_row in raw_rows:
+        parsed = parse_dividend_event(raw_row)
+        if parsed is None:
+            continue
+        if not (start_date <= parsed.ex_date <= end_date):
+            continue
+        if normalize_dividend_type(parsed.dividend_type) in _CASH_EVENT_TYPES:
+            return True
+    return False
+
+
 async def _run_production_dividends_sync(
     *,
     db: AsyncSession,
@@ -410,7 +427,7 @@ async def _run_production_dividends_sync(
     total_unchanged = 0
 
     for asset_id, ticker, asset_type in targets:
-        had_authoritative_rows = False
+        had_authoritative_cash_rows = False
 
         if asset_type in _NATIONAL_TYPES:
             # 1. B3 oficial primeiro para Ações e BDRs
@@ -418,7 +435,8 @@ async def _run_production_dividends_sync(
                 try:
                     b3_res = await b3_provider(ticker, asset_type)
                     if b3_res.rows:
-                        had_authoritative_rows = True
+                        if _has_cash_events_in_window(b3_res.rows, start_date, end_date):
+                            had_authoritative_cash_rows = True
                         c, upd, u = await _upsert_parsed_events(
                             db,
                             asset_id=asset_id,
@@ -439,7 +457,8 @@ async def _run_production_dividends_sync(
             try:
                 brapi_res = await brapi_provider(ticker, asset_type)
                 if brapi_res.rows:
-                    had_authoritative_rows = True
+                    if _has_cash_events_in_window(brapi_res.rows, start_date, end_date):
+                        had_authoritative_cash_rows = True
                     c, upd, u = await _upsert_parsed_events(
                         db,
                         asset_id=asset_id,
@@ -456,8 +475,8 @@ async def _run_production_dividends_sync(
                 await db.rollback()
                 logger.debug("[dividends_bootstrap] BRAPI skip %s: %s", ticker, exc)
 
-        # 3. Yahoo Finance apenas como fallback (ativos internacionais ou sem cobertura oficial)
-        if asset_type not in _NATIONAL_TYPES or not had_authoritative_rows:
+        # 3. Yahoo Finance apenas como fallback (ativos internacionais ou sem cobertura cash oficial)
+        if asset_type not in _NATIONAL_TYPES or not had_authoritative_cash_rows:
             try:
                 yf_inserted = await seed_full_dividend_history(
                     db,
