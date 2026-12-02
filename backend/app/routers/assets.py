@@ -1,12 +1,12 @@
 import math
 import re
 from datetime import date as date_type
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -135,6 +135,10 @@ class AssetDetailResponse(BaseModel):
 
 class AssetComparisonRequest(BaseModel):
     asset_ids: list[int]
+
+
+class AssetQuestionRequest(BaseModel):
+    question: str = Field(..., min_length=3, max_length=500)
 
 
 class AssetComparisonItem(BaseModel):
@@ -402,6 +406,121 @@ async def compare_assets(
     return comparisons
 
 
+@router.post("/comparison/ai-analysis")
+async def compare_assets_ai_analysis(
+    payload: AssetComparisonRequest,
+    db: AsyncSession = Depends(get_db),
+    _=Depends(get_current_user),
+):
+    """Gera análise comparativa fundamentada por IA entre 2 e 6 ativos do catálogo (DB-first + cache)."""
+    if not 2 <= len(payload.asset_ids) <= 6:
+        raise HTTPException(status_code=422, detail="Selecione de 2 a 6 ativos distintos")
+    if len(set(payload.asset_ids)) != len(payload.asset_ids):
+        raise HTTPException(status_code=422, detail="A lista contém ativos repetidos")
+
+    result = await db.execute(select(Asset).where(Asset.id.in_(payload.asset_ids)))
+    assets_by_id = {asset.id: asset for asset in result.scalars().all()}
+    if len(assets_by_id) != len(payload.asset_ids):
+        raise HTTPException(status_code=404, detail="Um ou mais ativos não estão no catálogo")
+
+    # Batch load de preços (últimos 400 dias) e proventos persistidos (sem N+1)
+    cutoff_ts = datetime.now(timezone.utc) - timedelta(days=400)
+    price_rows = (
+        await db.execute(
+            select(AssetPrice)
+            .where(
+                AssetPrice.asset_id.in_(payload.asset_ids),
+                AssetPrice.timestamp >= cutoff_ts,
+            )
+            .order_by(AssetPrice.asset_id.asc(), AssetPrice.timestamp.desc())
+        )
+    ).scalars().all()
+    prices_by_asset: dict[int, list[dict[str, Any]]] = {aid: [] for aid in payload.asset_ids}
+    seen_days: dict[int, set[str]] = {aid: set() for aid in payload.asset_ids}
+    for prow in price_rows:
+        day_key = (
+            prow.timestamp.date().isoformat()
+            if hasattr(prow.timestamp, "date")
+            else str(prow.timestamp)[:10]
+        )
+        if day_key in seen_days[prow.asset_id]:
+            continue
+        seen_days[prow.asset_id].add(day_key)
+        prices_by_asset[prow.asset_id].append({
+            "timestamp": day_key,
+            "close": float(prow.close),
+        })
+    for aid in prices_by_asset:
+        prices_by_asset[aid].sort(key=lambda x: x["timestamp"])
+
+    div_cutoff = (datetime.now(timezone.utc) - timedelta(days=400)).date()
+    div_rows = (
+        await db.execute(
+            select(AssetDividend)
+            .where(
+                AssetDividend.asset_id.in_(payload.asset_ids),
+                AssetDividend.ex_date >= div_cutoff,
+            )
+            .order_by(AssetDividend.asset_id.asc(), AssetDividend.ex_date.desc())
+        )
+    ).scalars().all()
+    divs_by_asset: dict[int, list[dict[str, Any]]] = {aid: [] for aid in payload.asset_ids}
+    for drow in div_rows:
+        divs_by_asset[drow.asset_id].append({
+            "ex_date": drow.ex_date.isoformat(),
+            "payment_date": drow.payment_date.isoformat() if drow.payment_date else None,
+            "type": drow.dividend_type.value if hasattr(drow.dividend_type, "value") else str(drow.dividend_type),
+            "value_per_unit": float(drow.value_per_unit),
+        })
+
+    from app.services.asset_ai_analysis_service import asset_ai_analysis_service
+    from app.services.asset_enrichment_service import asset_enrichment_service
+    from app.services.asset_reports_and_news_service import asset_reports_and_news_service
+
+    bundle: list[dict[str, Any]] = []
+    for aid in payload.asset_ids:
+        asset = assets_by_id[aid]
+        enrichment = await asset_enrichment_service.get_cached_asset_enrichment(
+            asset.ticker, asset.asset_type
+        )
+        rep_news = await asset_reports_and_news_service.get_cached_reports_and_news(
+            asset.ticker,
+            asset_type=asset.asset_type,
+            asset_name=asset.name,
+            enrichment=enrichment,
+        )
+        asset_divs = divs_by_asset[aid]
+        if not asset_divs and isinstance(enrichment.get("dividend_history"), list):
+            for item in enrichment["dividend_history"][:100]:
+                if isinstance(item, dict) and item.get("value") is not None:
+                    asset_divs.append({
+                        "ex_date": item.get("ex_date") or item.get("record_date") or item.get("payment_date") or "",
+                        "payment_date": item.get("payment_date"),
+                        "type": str(item.get("type") or "PROVENTO"),
+                        "value_per_unit": float(item.get("value") or 0.0),
+                    })
+        bundle.append({
+            "asset": {
+                "id": asset.id,
+                "ticker": asset.ticker,
+                "name": format_asset_display_name(asset.name, asset.ticker, str(asset.asset_type)),
+                "asset_type": asset.asset_type,
+                "currency": asset.currency,
+                "sector": asset.sector,
+                "last_price": float(asset.last_price) if asset.last_price is not None else None,
+                "last_price_updated_at": asset.last_price_updated_at.isoformat() if asset.last_price_updated_at else None,
+            },
+            "enrichment": enrichment,
+            "price_history": prices_by_asset[aid][-365:],
+            "dividends": asset_divs,
+            "reports": rep_news.get("reports") or [],
+            "latest_report_excerpt": rep_news.get("latest_report_excerpt"),
+            "news": rep_news.get("news") or [],
+        })
+
+    return await asset_ai_analysis_service.compare_assets_with_ai(items=bundle, db=db)
+
+
 @router.get("/analysis/{identifier}")
 async def get_asset_analysis(
     identifier: str,
@@ -573,6 +692,107 @@ async def get_asset_analysis(
         "reports_news_refresh_pending": bool(reports_and_news.get("refresh_pending", False)),
         "ai_analysis": ai_analysis,
     }
+
+
+@router.post("/analysis/{identifier}/ask")
+async def ask_asset_ai_question(
+    identifier: str,
+    payload: AssetQuestionRequest,
+    db: AsyncSession = Depends(get_db),
+    _=Depends(get_current_user),
+):
+    """Responde uma pergunta do usuário sobre o ativo usando dados persistidos, cache e relatórios."""
+    clean_identifier = str(identifier).strip()
+    if clean_identifier.isdigit():
+        asset = await db.get(Asset, int(clean_identifier))
+    else:
+        stmt = (
+            select(Asset)
+            .where(func.lower(Asset.ticker) == clean_identifier.lower())
+            .order_by(Asset.id.asc())
+        )
+        asset = (await db.execute(stmt)).scalars().first()
+
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Ativo não encontrado no catálogo")
+
+    prices = (
+        await db.execute(
+            select(AssetPrice)
+            .where(AssetPrice.asset_id == asset.id)
+            .order_by(AssetPrice.timestamp.desc())
+            .limit(400)
+        )
+    ).scalars().all()
+    dividends = (
+        await db.execute(
+            select(AssetDividend)
+            .where(AssetDividend.asset_id == asset.id)
+            .order_by(AssetDividend.ex_date.desc(), AssetDividend.id.desc())
+            .limit(100)
+        )
+    ).scalars().all()
+
+    daily_prices_by_date: dict[str, Any] = {}
+    for row in prices:
+        day_key = (
+            row.timestamp.date().isoformat()
+            if hasattr(row.timestamp, "date")
+            else str(row.timestamp)[:10]
+        )
+        if day_key not in daily_prices_by_date:
+            daily_prices_by_date[day_key] = row
+
+    price_history_payload = [
+        {"timestamp": day_key, "close": float(daily_prices_by_date[day_key].close)}
+        for day_key in sorted(daily_prices_by_date.keys())[-365:]
+    ]
+    dividends_payload = [
+        {
+            "ex_date": row.ex_date.isoformat(),
+            "payment_date": row.payment_date.isoformat() if row.payment_date else None,
+            "type": row.dividend_type.value if hasattr(row.dividend_type, "value") else str(row.dividend_type),
+            "value_per_unit": float(row.value_per_unit),
+        }
+        for row in dividends
+    ]
+
+    from app.services.asset_ai_analysis_service import asset_ai_analysis_service
+    from app.services.asset_enrichment_service import asset_enrichment_service
+    from app.services.asset_reports_and_news_service import asset_reports_and_news_service
+
+    enrichment = await asset_enrichment_service.get_cached_asset_enrichment(
+        asset.ticker, asset.asset_type
+    )
+    rep_news = await asset_reports_and_news_service.get_cached_reports_and_news(
+        asset.ticker,
+        asset_type=asset.asset_type,
+        asset_name=asset.name,
+        enrichment=enrichment,
+    )
+    asset_dict = {
+        "id": asset.id,
+        "ticker": asset.ticker,
+        "name": format_asset_display_name(asset.name, asset.ticker, str(asset.asset_type)),
+        "asset_type": asset.asset_type,
+        "currency": asset.currency,
+        "sector": asset.sector,
+        "sub_sector": asset.sub_sector,
+        "last_price": float(asset.last_price) if asset.last_price is not None else None,
+        "last_price_updated_at": asset.last_price_updated_at.isoformat() if asset.last_price_updated_at else None,
+    }
+
+    return await asset_ai_analysis_service.answer_asset_question(
+        question=payload.question,
+        asset=asset_dict,
+        enrichment=enrichment,
+        price_history=price_history_payload,
+        dividends=dividends_payload,
+        reports=rep_news.get("reports") or [],
+        latest_report_excerpt=rep_news.get("latest_report_excerpt"),
+        news=rep_news.get("news") or [],
+        db=db,
+    )
 
 
 @router.post("/", response_model=AssetResponse)

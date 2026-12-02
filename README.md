@@ -10,6 +10,12 @@ Plataforma corporativa e determinística para acompanhamento, consolidação pat
 - **Backend:** Python 3.12+, FastAPI, SQLAlchemy 2.0 Async (`asyncpg`), Alembic (head `20261114_perf_query_indexes`, 72 revisões), PostgreSQL 16, Redis 7 e APScheduler (12 jobs canônicos).
 - **Frontend:** React 19 (`^19.3.1`), TypeScript 6 (`^6.0.3`, major 7 bloqueado até compatibilidade do `typescript-eslint`), Vite 8 (`^8.4.0`), Tailwind CSS v4 (`^4.3.4`), TanStack Query v5 (`^5.108.4`), Recharts (`^3.11.1`), Zustand e Vitest.
 
+### Expansão da IA para Análise de Ativos e Aba Comparativa por IA - 02/12/2026
+
+`stable-15jun` expande a lógica fundamentada da IA (usando o LLM configurado pelo SuperAdmin com fallback determinístico e `openrouter/free` no catálogo OpenRouter) para as duas ferramentas de pesquisa de ativos:
+- **Análise Individual de Ativos (`AssetAnalysisPage.tsx` + `asset_ai_analysis_service.py`):** síntese JSON estruturada com **Leitura de Valuation**, **Perfil e Aderência**, pontos fortes/atenção e confronto com relatórios CVM/B3 (Fundos.NET PDF e ITR/DFP/FRE), badge do motor/LLM ativo e caixa interativa **"Perguntar à IA sobre o ativo"** (`POST /api/v1/assets/analysis/{identifier}/ask`).
+- **Comparador de Ativos com Aba de IA (`AssetComparisonPage.tsx` + `POST /api/v1/assets/comparison/ai-analysis`):** nova aba **`Análise Comparativa por IA`** ao lado da **`Tabela Comparativa`** (100% DB-first com carga em lote de preços/proventos + fundamentos/relatórios em cache), entregando síntese comparativa, destaques por critério (Score, Valuation, Dividend Yield, Desempenho e Qualidade/Vacância), ranking card-a-card, diferenças principais, leitura por objetivo e ressalvas de classe/moeda.
+
 ### Revisão de Cálculos Financeiros, Rentabilidade Diária e IA Multi-Escopo Fundamentada - 01/12/2026
 
 `stable-15jun` consolida quatro ondas integradas de precisão contábil, transparência analítica e inteligência fundamentada:

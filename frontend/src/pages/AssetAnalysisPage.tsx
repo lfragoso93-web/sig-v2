@@ -11,9 +11,14 @@ import {
   CircleDollarSign,
   ExternalLink,
   FileText,
+  Loader2,
+  MessageSquareText,
   Newspaper,
+  Scale,
   Search,
+  Send,
   Sparkles,
+  UserCheck,
   X,
 } from 'lucide-react'
 import {
@@ -58,6 +63,8 @@ type AiAnalysis = {
   score?: number
   verdict_label?: string
   executive_summary?: string
+  valuation_reading?: string
+  investor_profile_fit?: string
   strengths?: string[]
   attention_points?: string[]
   report_confrontation?: string[]
@@ -71,7 +78,17 @@ type AiAnalysis = {
     excerpt_preview?: string | null
   } | null
   provider_mode?: string
+  is_deterministic?: boolean
   generated_at?: string
+  disclaimer?: string
+}
+type AssetQaAnswer = {
+  ticker: string
+  question: string
+  answer: string
+  provider_mode: string
+  is_deterministic: boolean
+  generated_at: string
   disclaimer?: string
 }
 type AssetAnalysis = {
@@ -553,6 +570,36 @@ export default function AssetAnalysisPage() {
     }
   }, [data?.asset, selected])
 
+  const [qaInput, setQaInput] = useState('')
+  const [qaAnswer, setQaAnswer] = useState<AssetQaAnswer | null>(null)
+  const [qaLoading, setQaLoading] = useState(false)
+  const [qaError, setQaError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setQaInput('')
+    setQaAnswer(null)
+    setQaError(null)
+  }, [targetIdentifier])
+
+  async function handleAskAssetAi(rawQuestion?: string) {
+    const q = (rawQuestion ?? qaInput).trim()
+    if (!q || !data?.asset) return
+    setQaInput(q)
+    setQaLoading(true)
+    setQaError(null)
+    try {
+      const identifier = data.asset.id ?? data.asset.ticker
+      const res = await api.post<AssetQaAnswer>(`/assets/analysis/${encodeURIComponent(String(identifier))}/ask`, {
+        question: q,
+      })
+      setQaAnswer(res.data)
+    } catch {
+      setQaError('Não foi possível consultar a IA para este ativo agora. Tente novamente.')
+    } finally {
+      setQaLoading(false)
+    }
+  }
+
   function handleSelect(asset: CatalogAsset) {
     setSelected(asset)
     setSearch(asset.ticker)
@@ -754,6 +801,23 @@ export default function AssetAnalysisPage() {
                           {aiAnalysis.verdict_label}
                         </span>
                       )}
+                      <span
+                        className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                        style={{
+                          background:
+                            aiAnalysis.is_deterministic === false || (aiAnalysis.provider_mode && aiAnalysis.provider_mode.startsWith('llm:'))
+                              ? 'oklch(from var(--color-primary) l c h / 0.14)'
+                              : 'var(--color-surface-2)',
+                          color:
+                            aiAnalysis.is_deterministic === false || (aiAnalysis.provider_mode && aiAnalysis.provider_mode.startsWith('llm:'))
+                              ? 'var(--color-primary)'
+                              : 'var(--color-text-muted)',
+                        }}
+                      >
+                        {aiAnalysis.provider_mode && aiAnalysis.provider_mode.startsWith('llm:')
+                          ? `IA · ${aiAnalysis.provider_mode.replace(/^llm:/, '')}`
+                          : 'Motor Determinístico'}
+                      </span>
                     </div>
                     <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-muted)' }}>
                       Cruzamento automatizado de múltiplos, histórico de cotações, proventos e últimos relatórios CVM/B3.
@@ -774,6 +838,33 @@ export default function AssetAnalysisPage() {
                 <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text)' }}>
                   {aiAnalysis.executive_summary}
                 </p>
+              )}
+
+              {(aiAnalysis.valuation_reading || aiAnalysis.investor_profile_fit) && (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {aiAnalysis.valuation_reading && (
+                    <div className="rounded-xl border p-3.5 space-y-1" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-2)' }}>
+                      <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--color-primary)' }}>
+                        <Scale size={14} />
+                        <span>Leitura de Valuation</span>
+                      </div>
+                      <p className="text-xs leading-relaxed" style={{ color: 'var(--color-text)' }}>
+                        {aiAnalysis.valuation_reading}
+                      </p>
+                    </div>
+                  )}
+                  {aiAnalysis.investor_profile_fit && (
+                    <div className="rounded-xl border p-3.5 space-y-1" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-2)' }}>
+                      <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--color-success)' }}>
+                        <UserCheck size={14} />
+                        <span>Perfil e Aderência</span>
+                      </div>
+                      <p className="text-xs leading-relaxed" style={{ color: 'var(--color-text)' }}>
+                        {aiAnalysis.investor_profile_fit}
+                      </p>
+                    </div>
+                  )}
+                </div>
               )}
 
               <div className="grid gap-4 md:grid-cols-3">
@@ -837,6 +928,78 @@ export default function AssetAnalysisPage() {
                   </p>
                 </div>
               )}
+
+              {/* Perguntar à IA sobre o ativo */}
+              <div className="rounded-xl border p-4 space-y-3" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface-offset)' }}>
+                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--color-text)' }}>
+                  <MessageSquareText size={15} style={{ color: 'var(--color-primary)' }} />
+                  <span>Perguntar à IA sobre {String(data.asset.ticker)}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'O que diz o último relatório gerencial?',
+                    'Os proventos estão consistentes nos últimos 12 meses?',
+                    'Como está o valuation e quais os principais riscos?',
+                  ].map(suggestion => (
+                    <button
+                      key={suggestion}
+                      type="button"
+                      disabled={qaLoading}
+                      onClick={() => handleAskAssetAi(suggestion)}
+                      className="rounded-full border px-2.5 py-1 text-[11px] transition-colors hover:bg-[var(--color-surface-2)]"
+                      style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-muted)' }}
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+                <form
+                  className="flex flex-col gap-2 sm:flex-row"
+                  onSubmit={event => {
+                    event.preventDefault()
+                    handleAskAssetAi()
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={qaInput}
+                    onChange={event => setQaInput(event.target.value)}
+                    placeholder={`Faça uma pergunta fundamentada sobre ${String(data.asset.ticker)}…`}
+                    className="input flex-1 text-xs py-2 px-3"
+                    disabled={qaLoading}
+                  />
+                  <button
+                    type="submit"
+                    disabled={qaLoading || qaInput.trim().length < 3}
+                    className="btn btn-primary text-xs py-2 px-3.5 inline-flex items-center justify-center gap-1.5"
+                  >
+                    {qaLoading ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                    Perguntar
+                  </button>
+                </form>
+
+                {qaError && (
+                  <p role="alert" className="text-xs text-red-500">{qaError}</p>
+                )}
+
+                {qaAnswer && (
+                  <div className="rounded-lg border p-3.5 space-y-2 text-xs" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface)' }}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold" style={{ color: 'var(--color-primary)' }}>
+                        Resposta sobre {qaAnswer.ticker}
+                      </span>
+                      <span className="text-[10px] rounded-full px-2 py-0.5" style={{ background: 'var(--color-surface-2)', color: 'var(--color-text-muted)' }}>
+                        {qaAnswer.provider_mode.startsWith('llm:')
+                          ? `IA · ${qaAnswer.provider_mode.replace(/^llm:/, '')}`
+                          : 'Motor Determinístico'}
+                      </span>
+                    </div>
+                    <p className="leading-relaxed whitespace-pre-line" style={{ color: 'var(--color-text)' }}>
+                      {qaAnswer.answer}
+                    </p>
+                  </div>
+                )}
+              </div>
             </section>
           )}
 
