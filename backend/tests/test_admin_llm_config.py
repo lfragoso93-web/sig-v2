@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock
+from urllib.parse import urlparse
 
 import httpx
 import pytest
@@ -117,7 +118,7 @@ async def test_llm_synthesis_client_respects_active_provider_selection(
             called_urls.append(url)
             resp = AsyncMock(spec=httpx.Response)
             resp.status_code = 200
-            if "openai.com" in url:
+            if urlparse(url).hostname == "api.openai.com":
                 resp.json = lambda: {
                     "choices": [{"message": {"content": "Síntese OpenAI"}}]
                 }
@@ -144,7 +145,7 @@ async def test_llm_synthesis_client_respects_active_provider_selection(
         assert res is not None
         assert res.provider == "openai"
         assert res.text == "Síntese OpenAI"
-        assert any("openai.com" in u for u in called_urls)
+        assert any(urlparse(u).hostname == "api.openai.com" for u in called_urls)
 
         # Seleciona modo determinístico — não dispara HTTP
         called_urls.clear()
