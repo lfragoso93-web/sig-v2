@@ -1112,21 +1112,41 @@ class AssetAiAnalysisService:
                 "reason": "Menor relação entre preço de mercado e valor patrimonial.",
             })
 
-        ret_candidates = [
-            (a, a["metrics"]["return_1y_pct"] if a["metrics"]["return_1y_pct"] is not None else a["metrics"]["return_90d_pct"])
-            for a in ranking
-            if a["metrics"]["return_1y_pct"] is not None or a["metrics"]["return_90d_pct"] is not None
-        ]
-        if ret_candidates:
-            best_ret_item, best_ret_val = max(ret_candidates, key=lambda pair: pair[1])
-            window_lbl = "12m" if best_ret_item["metrics"]["return_1y_pct"] is not None else "90d"
-            highlights.append({
-                "criterion": "melhor_momento",
-                "label": f"Melhor Desempenho ({window_lbl})",
-                "winner_ticker": best_ret_item["ticker"],
-                "metric_display": f"{best_ret_val:+.1f}%",
-                "reason": f"Maior valorização acumulada no histórico persistido ({window_lbl}).",
-            })
+        # Escolhe uma janela comum comparável (12m -> 90d -> 30d) sem misturar horizontes diferentes
+        ret_window_key: Optional[str] = None
+        ret_window_lbl: Optional[str] = None
+        for key_name, lbl in (
+            ("return_1y_pct", "12m"),
+            ("return_90d_pct", "90d"),
+            ("return_30d_pct", "30d"),
+        ):
+            if ranking and all(a["metrics"][key_name] is not None for a in ranking):
+                ret_window_key, ret_window_lbl = key_name, lbl
+                break
+        if ret_window_key is None:
+            for key_name, lbl in (
+                ("return_1y_pct", "12m"),
+                ("return_90d_pct", "90d"),
+                ("return_30d_pct", "30d"),
+            ):
+                if sum(1 for a in ranking if a["metrics"][key_name] is not None) >= 2:
+                    ret_window_key, ret_window_lbl = key_name, lbl
+                    break
+        if ret_window_key is not None and ret_window_lbl is not None:
+            ret_candidates = [
+                (a, float(a["metrics"][ret_window_key]))
+                for a in ranking
+                if a["metrics"][ret_window_key] is not None
+            ]
+            if ret_candidates:
+                best_ret_item, best_ret_val = max(ret_candidates, key=lambda pair: pair[1])
+                highlights.append({
+                    "criterion": "melhor_momento",
+                    "label": f"Melhor Desempenho ({ret_window_lbl})",
+                    "winner_ticker": best_ret_item["ticker"],
+                    "metric_display": f"{best_ret_val:+.1f}%",
+                    "reason": f"Maior valorização acumulada na janela comum de {ret_window_lbl}.",
+                })
 
         roe_candidates = [a for a in ranking if a["metrics"]["roe_pct"] is not None]
         vac_candidates = [a for a in ranking if a["metrics"]["vacancy_pct"] is not None]
