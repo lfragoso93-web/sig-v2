@@ -97,8 +97,8 @@ frontend/
 ---
 
 ### 3.6 Suite de Ferramentas Avançadas e IA
-- **Comparador de Ativos (`AssetComparisonPage.tsx`):** Permite selecionar e comparar até 5 ativos de diferentes classes simultaneamente (múltiplos, DY, P/L, retorno recente).
-- **Análise Individual de Ativos (`AssetAnalysisPage.tsx`):** Deep dive com gráficos de cotação temporal, dividendos históricos e múltiplos de mercado por ticker.
+- **Comparador de Ativos (`AssetComparisonPage.tsx`):** Permite selecionar e comparar de 2 a 6 ativos de diferentes classes lado a lado na aba **Tabela Comparativa** e alternar para a aba **Análise Comparativa por IA** (ranking determinístico + destaques por critério + síntese fundamentada pelo LLM ativo).
+- **Análise Individual de Ativos (`AssetAnalysisPage.tsx`):** Deep dive com gráficos de cotação temporal, dividendos históricos, múltiplos de mercado, diagnóstico estruturado por IA (Leitura de Valuation, Perfil/Aderência e Confronto com Relatórios Gerenciais CVM/B3) e caixa interativa **"Perguntar à IA sobre o ativo"**.
 - **Carteiras Recomendadas por IA (`CarteirasRecomendadasPage.tsx`):** Três teses estratégicas (Patrimônio, Proventos e Performance) com simulador de aportes para cálculo automático de quantidades a adquirir.
 - **Central de Ajuda e Assistente Documental (`HelpPage.tsx`):** Assistente com RAG funcional local, busca por tópicos e atalhos dinâmicos de navegação no sistema.
 

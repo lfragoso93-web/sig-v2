@@ -31,6 +31,10 @@ def _flt(val: Any) -> Optional[float]:
     return None
 
 
+def _pct_val(val: Any) -> Optional[float]:
+    return _flt(val)
+
+
 def _fmt_pct(val: Optional[float]) -> str:
     if val is None:
         return "—"
@@ -57,6 +61,7 @@ class AssetAiAnalysisService:
         latest_report_excerpt: Optional[dict[str, Any]] = None,
         news: Optional[list[dict[str, Any]]] = None,
         db: Any = None,
+        use_llm: bool = True,
     ) -> dict[str, Any]:
         ticker = str(asset.get("ticker") or "").upper()
         asset_type = str(asset.get("asset_type") or enrichment.get("asset_class") or "ACAO").upper()
@@ -151,12 +156,28 @@ class AssetAiAnalysisService:
             news_count=len(news_list),
         )
 
+        valuation_reading = self._build_valuation_reading(
+            asset_type=asset_type,
+            currency=currency,
+            last_price=last_price,
+            enrichment=enrichment,
+            price_stats=price_stats,
+        )
+        investor_profile_fit = self._build_investor_profile_fit(
+            asset_type=asset_type,
+            enrichment=enrichment,
+            div_stats=div_stats,
+            price_stats=price_stats,
+        )
+
         base_payload: dict[str, Any] = {
             "ticker": ticker,
             "asset_type": asset_type,
             "score": score,
             "verdict_label": verdict_label,
             "executive_summary": deterministic_summary,
+            "valuation_reading": valuation_reading,
+            "investor_profile_fit": investor_profile_fit,
             "strengths": strengths or ["Ativo catalogado com histórico de cotações monitorado pelo sistema."],
             "attention_points": attention_points or ["Acompanhar divulgações periódicas e variações macroeconômicas do setor."],
             "report_confrontation": confrontation_points or [
@@ -196,6 +217,7 @@ class AssetAiAnalysisService:
                 else None
             ),
             "provider_mode": "deterministic-audit-engine",
+            "is_deterministic": True,
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "disclaimer": (
                 "Análise automatizada baseada em indicadores fundamentalistas, histórico de cotações e "
@@ -203,28 +225,84 @@ class AssetAiAnalysisService:
             ),
         }
 
-        if await llm_synthesis_client.is_configured_for_db(db):
-            prompt = (
-                "Confronte os múltiplos fundamentalistas, histórico de preços, proventos, notícias recentes e o trecho "
-                "do último Relatório Gerencial / ITR / DFP abaixo para entregar um resumo executivo objetivo (1 parágrafo denso) "
-                "em Português do Brasil, sem inventar números e sem dar recomendação de compra/venda.\n\n"
-                f"Ativo: {base_payload['ticker']} ({base_payload['asset_type']}) | Score: {base_payload['score']}/100\n"
-                f"Tendência de Preço: {json.dumps(base_payload['price_trend'], ensure_ascii=False)}\n"
-                f"Proventos: {json.dumps(base_payload['dividend_outlook'], ensure_ascii=False)}\n"
-                f"Confrontos Preliminares: {json.dumps(base_payload['report_confrontation'], ensure_ascii=False)}\n"
-                f"Trecho do Último Relatório Gerencial: {(latest_report_excerpt or {}).get('excerpt', 'N/A')[:1800]}\n"
-                f"Notícias Recentes: {json.dumps([n.get('title') for n in news_list[:4]], ensure_ascii=False)}\n"
-            )
+        if use_llm and await llm_synthesis_client.is_configured_for_db(db):
+            fundamentals_snapshot = self._extract_fundamentals_snapshot(enrichment)
             llm_res = await llm_synthesis_client.synthesize_text(
-                system_prompt="Você é o Analista Fundamentalista e de Relatórios Gerenciais de IA do SGI.",
-                user_prompt=prompt,
-                max_tokens=480,
+                system_prompt=(
+                    "Você é o Analista Fundamentalista e de Relatórios Gerenciais de IA do SGI v2. "
+                    "Responda SEMPRE em JSON válido com as chaves: "
+                    "executive_summary (string de 1 a 2 parágrafos objetivos), "
+                    "valuation_reading (string curta sobre preço atual vs múltiplos), "
+                    "investor_profile_fit (string curta sobre perfil de investidor: renda, crescimento, proteção ou especulativo), "
+                    "strengths (list[str], 3 a 5 itens), "
+                    "attention_points (list[str], 2 a 5 itens), "
+                    "report_confrontation (list[str], 2 a 4 itens cruzando múltiplos, preço, proventos e relatórios/notícias). "
+                    "REGRAS INVIOLÁVEIS: Use EXCLUSIVAMENTE os números, preços, múltiplos e trechos fornecidos no JSON abaixo. "
+                    "Nunca invente cotações, nunca fabrique dados ausentes, nunca dê recomendação direta de compra ou venda."
+                ),
+                user_prompt=json.dumps(
+                    {
+                        "asset": {
+                            "ticker": ticker,
+                            "name": asset.get("name"),
+                            "asset_type": asset_type,
+                            "currency": currency,
+                            "last_price": last_price,
+                            "last_price_updated_at": asset.get("last_price_updated_at"),
+                            "sector": asset.get("sector"),
+                            "sub_sector": asset.get("sub_sector"),
+                        },
+                        "deterministic_score": score,
+                        "verdict_label": verdict_label,
+                        "fundamentals": fundamentals_snapshot,
+                        "price_trend": price_stats,
+                        "dividend_outlook": div_stats,
+                        "deterministic_strengths": base_payload["strengths"],
+                        "deterministic_attention_points": base_payload["attention_points"],
+                        "deterministic_report_confrontation": base_payload["report_confrontation"],
+                        "latest_report_excerpt": (
+                            {
+                                "title": latest_report_excerpt.get("title"),
+                                "reference_date": latest_report_excerpt.get("reference_date"),
+                                "excerpt": str(latest_report_excerpt.get("excerpt") or "")[:2200],
+                            }
+                            if latest_report_excerpt
+                            else None
+                        ),
+                        "reports_count": len(reports),
+                        "recent_news": [
+                            {"title": n.get("title"), "source": n.get("source"), "published_at": n.get("published_at")}
+                            for n in news_list[:5]
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                max_tokens=950,
+                expect_json=True,
                 context_label=f"asset-ai:{ticker}",
                 db=db,
             )
-            if llm_res and llm_res.text:
+            if llm_res and llm_res.parsed_json:
+                pj = llm_res.parsed_json
+                base_payload["executive_summary"] = str(
+                    pj.get("executive_summary") or base_payload["executive_summary"]
+                )
+                if pj.get("valuation_reading"):
+                    base_payload["valuation_reading"] = str(pj["valuation_reading"])
+                if pj.get("investor_profile_fit"):
+                    base_payload["investor_profile_fit"] = str(pj["investor_profile_fit"])
+                for key in ("strengths", "attention_points", "report_confrontation"):
+                    raw_list = pj.get(key)
+                    if isinstance(raw_list, list):
+                        cleaned = [str(item).strip() for item in raw_list if str(item).strip()]
+                        if cleaned:
+                            base_payload[key] = cleaned[:5]
+                base_payload["provider_mode"] = f"llm:{llm_res.provider}:{llm_res.model}"
+                base_payload["is_deterministic"] = False
+            elif llm_res and llm_res.text:
                 base_payload["executive_summary"] = llm_res.text
-                base_payload["provider_mode"] = f"llm:{llm_res.model}"
+                base_payload["provider_mode"] = f"llm:{llm_res.provider}:{llm_res.model}"
+                base_payload["is_deterministic"] = False
 
         return base_payload
 
@@ -263,6 +341,7 @@ class AssetAiAnalysisService:
                 "period_high": None,
                 "return_30d_pct": None,
                 "return_90d_pct": None,
+                "return_1y_pct": None,
                 "return_period_pct": None,
                 "trend_label": "Sem série histórica",
             }
@@ -294,6 +373,7 @@ class AssetAiAnalysisService:
 
         ret_30 = _window_return(30)
         ret_90 = _window_return(90)
+        ret_1y = _window_return(365)
         ret_period = ((latest / first) - 1.0) * 100.0 if first > 0 and len(closes) >= 2 else None
 
         if ret_90 is not None:
@@ -315,6 +395,7 @@ class AssetAiAnalysisService:
             "period_high": round(max(closes), 4),
             "return_30d_pct": round(ret_30, 2) if ret_30 is not None else None,
             "return_90d_pct": round(ret_90, 2) if ret_90 is not None else None,
+            "return_1y_pct": round(ret_1y, 2) if ret_1y is not None else None,
             "return_period_pct": round(ret_period, 2) if ret_period is not None else None,
             "trend_label": trend,
         }
@@ -649,6 +730,619 @@ class AssetAiAnalysisService:
             f"{rep_txt}{news_txt}. No mercado secundário, o ativo opera em {trend.lower()}{ret_txt}. "
             f"{div_stats.get('summary', '')}"
         ).strip()
+
+    def _extract_fundamentals_snapshot(self, enrichment: dict[str, Any]) -> dict[str, Any]:
+        snapshot: dict[str, Any] = {}
+        for section in (
+            "stock_fundamentals",
+            "fii_indicators",
+            "etf_indicators",
+            "bdr_indicators",
+            "crypto_indicators",
+            "treasury_indicators",
+            "dividend_metrics",
+        ):
+            val = enrichment.get(section)
+            if isinstance(val, dict):
+                cleaned = {
+                    k: v
+                    for k, v in val.items()
+                    if v is not None and v != "" and k not in {"description", "website", "weburl"}
+                }
+                if cleaned:
+                    snapshot[section] = cleaned
+        return snapshot
+
+    def _build_valuation_reading(
+        self,
+        *,
+        asset_type: str,
+        currency: str,
+        last_price: Optional[float],
+        enrichment: dict[str, Any],
+        price_stats: dict[str, Any],
+    ) -> str:
+        parts: list[str] = []
+        if last_price is not None and last_price > 0:
+            sym = "US$" if currency == "USD" else "R$" if currency == "BRL" else f"{currency} "
+            parts.append(f"Cotação de referência registrada: {sym} {last_price:,.2f}.")
+        fii = enrichment.get("fii_indicators") or {}
+        stk = enrichment.get("stock_fundamentals") or {}
+        if asset_type == "FII":
+            pvp = _flt(fii.get("pvp"))
+            nav = _flt(fii.get("nav_per_share"))
+            if pvp is not None:
+                if pvp < 0.98:
+                    parts.append(f"Negocia com desconto patrimonial (P/VP {pvp:.2f}x).")
+                elif pvp > 1.08:
+                    parts.append(f"Negocia com ágio sobre o valor patrimonial (P/VP {pvp:.2f}x).")
+                else:
+                    parts.append(f"Negocia próximo ao valor patrimonial (P/VP {pvp:.2f}x).")
+            if nav is not None:
+                parts.append(f"VP/cota informado: R$ {nav:,.2f}.")
+        else:
+            pe = _flt(stk.get("pe"))
+            pb = _flt(stk.get("pb"))
+            if pe is not None and pe > 0:
+                parts.append(f"P/L atual em {pe:.1f}x.")
+            if pb is not None and pb > 0:
+                parts.append(f"P/VP em {pb:.2f}x.")
+
+        ret_1y = _flt(price_stats.get("return_1y_pct"))
+        if ret_1y is not None:
+            parts.append(f"Variação em 12 meses no histórico persistido: {ret_1y:+.1f}%.")
+
+        return " ".join(parts) if parts else "Dados de múltiplos ainda parciais no cache para leitura completa de valuation."
+
+    def _build_investor_profile_fit(
+        self,
+        *,
+        asset_type: str,
+        enrichment: dict[str, Any],
+        div_stats: dict[str, Any],
+        price_stats: dict[str, Any],
+    ) -> str:
+        dy = _flt(div_stats.get("dividend_yield_pct"))
+        if dy is None:
+            fii = enrichment.get("fii_indicators") or {}
+            stk = enrichment.get("stock_fundamentals") or {}
+            bdr = enrichment.get("bdr_indicators") or {}
+            dy = _pct_val(
+                fii.get("dividend_yield")
+                if asset_type == "FII"
+                else (stk.get("dividend_yield") if stk.get("dividend_yield") is not None else bdr.get("dividend_yield"))
+            )
+        if asset_type == "FII":
+            return "Perfil de geração de renda recorrente (fluxo mensal de rendimentos imobiliários), sensível a juros e vacância."
+        if asset_type == "TESOURO_DIRETO":
+            return "Perfil conservador / preservação de capital e previsibilidade, sujeito a marcação a mercado antes do vencimento."
+        if asset_type == "CRIPTO":
+            return "Perfil arrojado / alta volatilidade, indicado apenas como parcela satélite e diversificada do patrimônio."
+        if asset_type in {"ETF_NACIONAL", "ETF_INTERNACIONAL"}:
+            return "Perfil de diversificação passiva e exposição ampla a índices com menor risco específico de emissor."
+        if dy is not None and dy >= 6.0:
+            return f"Perfil voltado a renda e retorno total (DY de referência {dy:.1f}% a.a.), com exposição a renda variável."
+        ret_90 = _flt(price_stats.get("return_90d_pct"))
+        if ret_90 is not None and abs(ret_90) >= 20:
+            return "Perfil moderado a arrojado, com maior oscilação de curto prazo e foco em valorização no médio/longo prazo."
+        return "Perfil equilibrado em renda variável, adequado para composição diversificada de longo prazo."
+
+    async def answer_asset_question(
+        self,
+        *,
+        question: str,
+        asset: dict[str, Any],
+        enrichment: dict[str, Any],
+        price_history: list[dict[str, Any]],
+        dividends: list[dict[str, Any]],
+        reports: list[dict[str, Any]],
+        latest_report_excerpt: Optional[dict[str, Any]] = None,
+        news: Optional[list[dict[str, Any]]] = None,
+        db: Any = None,
+    ) -> dict[str, Any]:
+        """Responde perguntas do usuário sobre um ativo usando somente dados reais persistidos/cacheados."""
+        clean_q = question.strip()
+        base_eval = await self.analyze_asset(
+            asset=asset,
+            enrichment=enrichment,
+            price_history=price_history,
+            dividends=dividends,
+            reports=reports,
+            latest_report_excerpt=latest_report_excerpt,
+            news=news,
+            db=db,
+            use_llm=False,
+        )
+        ticker = str(asset.get("ticker") or "").upper()
+        currency = str(asset.get("currency") or "BRL").upper()
+        last_price = _flt(asset.get("last_price"))
+
+        if await llm_synthesis_client.is_configured_for_db(db):
+            llm_res = await llm_synthesis_client.synthesize_text(
+                system_prompt=(
+                    "Você é o Analista Fundamentalista do SGI v2. Responda à pergunta do usuário em Português do Brasil "
+                    "de forma direta, técnica e fundamentada EXCLUSIVAMENTE nos dados fornecidos abaixo "
+                    "(cotação real do banco, múltiplos em cache, histórico de preços, proventos, notícias e trecho do "
+                    "relatório gerencial CVM/B3). Se algum dado não constar no contexto, informe explicitamente que está "
+                    "indisponível. Nunca invente preços ou indicadores e nunca dê recomendação direta de compra ou venda."
+                ),
+                user_prompt=json.dumps(
+                    {
+                        "question": clean_q,
+                        "asset": {
+                            "ticker": ticker,
+                            "name": asset.get("name"),
+                            "asset_type": asset.get("asset_type"),
+                            "currency": currency,
+                            "last_price": last_price,
+                            "last_price_updated_at": asset.get("last_price_updated_at"),
+                            "sector": asset.get("sector"),
+                        },
+                        "score": base_eval["score"],
+                        "verdict_label": base_eval["verdict_label"],
+                        "valuation_reading": base_eval["valuation_reading"],
+                        "fundamentals": self._extract_fundamentals_snapshot(enrichment),
+                        "price_trend": base_eval["price_trend"],
+                        "dividend_outlook": base_eval["dividend_outlook"],
+                        "latest_report_excerpt": (
+                            {
+                                "title": latest_report_excerpt.get("title"),
+                                "reference_date": latest_report_excerpt.get("reference_date"),
+                                "excerpt": str(latest_report_excerpt.get("excerpt") or "")[:2400],
+                            }
+                            if latest_report_excerpt
+                            else None
+                        ),
+                        "reports": [
+                            {"title": r.get("title"), "reference_date": r.get("reference_date")}
+                            for r in reports[:5]
+                        ],
+                        "recent_news": [
+                            {"title": n.get("title"), "source": n.get("source")}
+                            for n in (news or [])[:5]
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                max_tokens=750,
+                context_label=f"asset-ask:{ticker}",
+                db=db,
+            )
+            if llm_res and llm_res.text:
+                return {
+                    "ticker": ticker,
+                    "question": clean_q,
+                    "answer": llm_res.text,
+                    "provider_mode": f"llm:{llm_res.provider}:{llm_res.model}",
+                    "is_deterministic": False,
+                    "generated_at": datetime.now(timezone.utc).isoformat(),
+                    "disclaimer": base_eval["disclaimer"],
+                }
+
+        # Fallback determinístico fundamentado
+        q_lower = clean_q.lower()
+        answer_parts: list[str] = [base_eval["executive_summary"]]
+        if any(k in q_lower for k in ("relat", "gerenc", "itr", "dfp", "pdf", "gest")):
+            if base_eval.get("report_confrontation"):
+                answer_parts.append("Confronto com relatórios: " + " ".join(base_eval["report_confrontation"]))
+        elif any(k in q_lower for k in ("divid", "provent", "rend", "dy", "yield")):
+            answer_parts.append(str(base_eval["dividend_outlook"].get("summary") or ""))
+        elif any(k in q_lower for k in ("preç", "prec", "valuat", "barat", "car", "p/l", "p/vp")):
+            answer_parts.append(str(base_eval["valuation_reading"]))
+        elif any(k in q_lower for k in ("risc", "atenç", "atenc", "negat", "fraco")):
+            answer_parts.append("Pontos de atenção: " + " | ".join(base_eval["attention_points"]))
+        else:
+            answer_parts.append(str(base_eval["valuation_reading"]))
+            if base_eval.get("strengths"):
+                answer_parts.append("Destaques: " + " | ".join(base_eval["strengths"][:3]))
+
+        return {
+            "ticker": ticker,
+            "question": clean_q,
+            "answer": " ".join(p for p in answer_parts if p).strip(),
+            "provider_mode": "deterministic-audit-engine",
+            "is_deterministic": True,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "disclaimer": base_eval["disclaimer"],
+        }
+
+    async def compare_assets_with_ai(
+        self,
+        *,
+        items: list[dict[str, Any]],
+        db: Any = None,
+    ) -> dict[str, Any]:
+        """Executa análise comparativa determinística + síntese LLM entre 2 e 6 ativos."""
+        evaluated_assets: list[dict[str, Any]] = []
+        distinct_types: set[str] = set()
+        distinct_currencies: set[str] = set()
+
+        for entry in items:
+            asset = entry["asset"]
+            enrichment = entry.get("enrichment") or {}
+            price_history = entry.get("price_history") or []
+            dividends = entry.get("dividends") or []
+            reports = entry.get("reports") or []
+            latest_report_excerpt = entry.get("latest_report_excerpt")
+            news = entry.get("news") or []
+
+            ev = await self.analyze_asset(
+                asset=asset,
+                enrichment=enrichment,
+                price_history=price_history,
+                dividends=dividends,
+                reports=reports,
+                latest_report_excerpt=latest_report_excerpt,
+                news=news,
+                db=db,
+                use_llm=False,
+            )
+            ticker = str(asset.get("ticker") or "").upper()
+            asset_type = str(asset.get("asset_type") or "").upper()
+            currency = str(asset.get("currency") or "BRL").upper()
+            distinct_types.add(asset_type)
+            distinct_currencies.add(currency)
+
+            stk = enrichment.get("stock_fundamentals") or {}
+            bdr = enrichment.get("bdr_indicators") or {}
+            fii = enrichment.get("fii_indicators") or {}
+            div_m = enrichment.get("dividend_metrics") or {}
+            p_trend = ev.get("price_trend") or {}
+            d_out = ev.get("dividend_outlook") or {}
+
+            equity_src = stk if stk else (bdr if asset_type == "BDR" else {})
+            pe = _flt(equity_src.get("pe"))
+            if pe is None and bdr:
+                pe = _flt(bdr.get("pe"))
+            pvp = _flt(fii.get("pvp") if asset_type == "FII" else equity_src.get("pb"))
+            if pvp is None and asset_type != "FII" and bdr:
+                pvp = _flt(bdr.get("pb") or bdr.get("pvp"))
+
+            raw_dy = _flt(d_out.get("dividend_yield_pct"))
+            if raw_dy is None:
+                raw_dy = _pct_val(div_m.get("dy_12m"))
+            if raw_dy is None:
+                raw_dy = _pct_val(
+                    fii.get("dividend_yield")
+                    if asset_type == "FII"
+                    else (equity_src.get("dividend_yield") if equity_src.get("dividend_yield") is not None else bdr.get("dividend_yield"))
+                )
+            dy = raw_dy
+            roe = _pct_val(equity_src.get("roe") if equity_src.get("roe") is not None else bdr.get("roe"))
+            net_margin = _pct_val(
+                equity_src.get("net_margin")
+                if equity_src.get("net_margin") is not None
+                else bdr.get("net_margin")
+            )
+            phys_vac = _pct_val(fii.get("physical_vacancy"))
+            vacancy = phys_vac if phys_vac is not None else _pct_val(fii.get("financial_vacancy"))
+            ret_1y = _flt(p_trend.get("return_1y_pct"))
+            ret_90d = _flt(p_trend.get("return_90d_pct"))
+            ret_30d = _flt(p_trend.get("return_30d_pct"))
+
+            evaluated_assets.append({
+                "id": asset.get("id"),
+                "ticker": ticker,
+                "name": asset.get("name") or ticker,
+                "asset_type": asset_type,
+                "currency": currency,
+                "last_price": _flt(asset.get("last_price")),
+                "last_price_updated_at": asset.get("last_price_updated_at"),
+                "coverage_status": enrichment.get("coverage_status") or "UNKNOWN",
+                "score": int(ev["score"]),
+                "verdict_label": ev["verdict_label"],
+                "summary": ev["executive_summary"],
+                "valuation_reading": ev["valuation_reading"],
+                "investor_profile_fit": ev["investor_profile_fit"],
+                "pros": list(ev["strengths"])[:4],
+                "cons": list(ev["attention_points"])[:4],
+                "report_confrontation": list(ev["report_confrontation"])[:3],
+                "reports_count": len(reports),
+                "latest_report_title": (
+                    (ev.get("latest_report_referenced") or {}).get("title")
+                ),
+                "latest_report_excerpt": (
+                    str((latest_report_excerpt or {}).get("excerpt") or "")[:900]
+                    if latest_report_excerpt
+                    else None
+                ),
+                "metrics": {
+                    "pe": round(pe, 2) if pe is not None else None,
+                    "pvp": round(pvp, 2) if pvp is not None else None,
+                    "dy_pct": round(dy, 2) if dy is not None else None,
+                    "roe_pct": round(roe, 2) if roe is not None else None,
+                    "net_margin_pct": round(net_margin, 2) if net_margin is not None else None,
+                    "vacancy_pct": round(vacancy, 2) if vacancy is not None else None,
+                    "return_30d_pct": round(ret_30d, 2) if ret_30d is not None else None,
+                    "return_90d_pct": round(ret_90d, 2) if ret_90d is not None else None,
+                    "return_1y_pct": round(ret_1y, 2) if ret_1y is not None else None,
+                    "payments_count_12m": d_out.get("payments_count_12m"),
+                },
+            })
+
+        ranking = sorted(evaluated_assets, key=lambda x: x["score"], reverse=True)
+        for idx, item in enumerate(ranking, start=1):
+            item["rank"] = idx
+
+        # Destaques por critério (somente quando há dados reais)
+        highlights: list[dict[str, Any]] = []
+        if ranking:
+            top = ranking[0]
+            highlights.append({
+                "criterion": "melhor_score",
+                "label": "Maior Score Analítico",
+                "winner_ticker": top["ticker"],
+                "metric_display": f"{top['score']}/100",
+                "reason": top["verdict_label"],
+            })
+
+        dy_candidates = [a for a in ranking if a["metrics"]["dy_pct"] is not None and a["metrics"]["dy_pct"] > 0]
+        if dy_candidates:
+            best_dy = max(dy_candidates, key=lambda a: a["metrics"]["dy_pct"])
+            highlights.append({
+                "criterion": "melhor_renda",
+                "label": "Maior Dividend Yield",
+                "winner_ticker": best_dy["ticker"],
+                "metric_display": f"{best_dy['metrics']['dy_pct']:.2f}% a.a.",
+                "reason": "Maior retorno anualizado em proventos entre os ativos comparados.",
+            })
+
+        pvp_candidates = [a for a in ranking if a["metrics"]["pvp"] is not None and a["metrics"]["pvp"] > 0]
+        pe_candidates = [a for a in ranking if a["metrics"]["pe"] is not None and a["metrics"]["pe"] > 0]
+        if len(distinct_types) == 1 and "FII" in distinct_types and pvp_candidates:
+            best_val = min(pvp_candidates, key=lambda a: a["metrics"]["pvp"])
+            highlights.append({
+                "criterion": "melhor_valuation",
+                "label": "Menor P/VP (Desconto Patrimonial)",
+                "winner_ticker": best_val["ticker"],
+                "metric_display": f"{best_val['metrics']['pvp']:.2f}x",
+                "reason": "Menor múltiplo sobre valor patrimonial entre os FIIs selecionados.",
+            })
+        elif pe_candidates:
+            best_val = min(pe_candidates, key=lambda a: a["metrics"]["pe"])
+            highlights.append({
+                "criterion": "melhor_valuation",
+                "label": "Menor P/L (Valuation)",
+                "winner_ticker": best_val["ticker"],
+                "metric_display": f"{best_val['metrics']['pe']:.1f}x",
+                "reason": "Menor múltiplo Preço/Lucro entre os ativos com P/L positivo.",
+            })
+        elif pvp_candidates:
+            best_val = min(pvp_candidates, key=lambda a: a["metrics"]["pvp"])
+            highlights.append({
+                "criterion": "melhor_valuation",
+                "label": "Menor P/VP",
+                "winner_ticker": best_val["ticker"],
+                "metric_display": f"{best_val['metrics']['pvp']:.2f}x",
+                "reason": "Menor relação entre preço de mercado e valor patrimonial.",
+            })
+
+        # Escolhe uma janela comum comparável (12m -> 90d -> 30d) sem misturar horizontes diferentes
+        ret_window_key: Optional[str] = None
+        ret_window_lbl: Optional[str] = None
+        for key_name, lbl in (
+            ("return_1y_pct", "12m"),
+            ("return_90d_pct", "90d"),
+            ("return_30d_pct", "30d"),
+        ):
+            if ranking and all(a["metrics"][key_name] is not None for a in ranking):
+                ret_window_key, ret_window_lbl = key_name, lbl
+                break
+        if ret_window_key is None:
+            for key_name, lbl in (
+                ("return_1y_pct", "12m"),
+                ("return_90d_pct", "90d"),
+                ("return_30d_pct", "30d"),
+            ):
+                if sum(1 for a in ranking if a["metrics"][key_name] is not None) >= 2:
+                    ret_window_key, ret_window_lbl = key_name, lbl
+                    break
+        if ret_window_key is not None and ret_window_lbl is not None:
+            ret_candidates = [
+                (a, float(a["metrics"][ret_window_key]))
+                for a in ranking
+                if a["metrics"][ret_window_key] is not None
+            ]
+            if ret_candidates:
+                best_ret_item, best_ret_val = max(ret_candidates, key=lambda pair: pair[1])
+                highlights.append({
+                    "criterion": "melhor_momento",
+                    "label": f"Melhor Desempenho ({ret_window_lbl})",
+                    "winner_ticker": best_ret_item["ticker"],
+                    "metric_display": f"{best_ret_val:+.1f}%",
+                    "reason": f"Maior valorização acumulada na janela comum de {ret_window_lbl}.",
+                })
+
+        roe_candidates = [a for a in ranking if a["metrics"]["roe_pct"] is not None]
+        vac_candidates = [a for a in ranking if a["metrics"]["vacancy_pct"] is not None]
+        if roe_candidates:
+            best_q = max(roe_candidates, key=lambda a: a["metrics"]["roe_pct"])
+            highlights.append({
+                "criterion": "melhor_qualidade",
+                "label": "Maior Eficiência (ROE)",
+                "winner_ticker": best_q["ticker"],
+                "metric_display": f"{best_q['metrics']['roe_pct']:.1f}%",
+                "reason": "Maior retorno sobre patrimônio líquido entre os ativos comparados.",
+            })
+        elif vac_candidates:
+            best_q = min(vac_candidates, key=lambda a: a["metrics"]["vacancy_pct"])
+            highlights.append({
+                "criterion": "melhor_qualidade",
+                "label": "Menor Vacância",
+                "winner_ticker": best_q["ticker"],
+                "metric_display": f"{best_q['metrics']['vacancy_pct']:.1f}%",
+                "reason": "Menor índice de vacância reportado entre os FIIs comparados.",
+            })
+
+        # Diferenças, cenários e ressalvas determinísticas
+        tickers_str = ", ".join(a["ticker"] for a in ranking)
+        leader = ranking[0]
+        runner_up = ranking[1] if len(ranking) > 1 else None
+        executive_summary = (
+            f"Comparativo analítico entre {len(ranking)} ativos ({tickers_str}). "
+            f"{leader['ticker']} lidera o score determinístico com {leader['score']}/100 ({leader['verdict_label']})"
+            + (
+                f", seguido por {runner_up['ticker']} ({runner_up['score']}/100)."
+                if runner_up
+                else "."
+            )
+            + " Os destaques por pilar abaixo permitem avaliar o equilíbrio entre valuation, proventos, momento e qualidade operacional."
+        )
+
+        key_differences: list[str] = []
+        if dy_candidates and len(dy_candidates) >= 2:
+            hi = max(dy_candidates, key=lambda a: a["metrics"]["dy_pct"])
+            lo = min(dy_candidates, key=lambda a: a["metrics"]["dy_pct"])
+            key_differences.append(
+                f"Renda (DY): {hi['ticker']} entrega {hi['metrics']['dy_pct']:.2f}% a.a. frente a {lo['metrics']['dy_pct']:.2f}% a.a. de {lo['ticker']}."
+            )
+        if pe_candidates and len(pe_candidates) >= 2:
+            lo_pe = min(pe_candidates, key=lambda a: a["metrics"]["pe"])
+            hi_pe = max(pe_candidates, key=lambda a: a["metrics"]["pe"])
+            key_differences.append(
+                f"Valuation (P/L): {lo_pe['ticker']} negocia a {lo_pe['metrics']['pe']:.1f}x lucro versus {hi_pe['metrics']['pe']:.1f}x de {hi_pe['ticker']}."
+            )
+        if pvp_candidates and len(pvp_candidates) >= 2:
+            lo_pvp = min(pvp_candidates, key=lambda a: a["metrics"]["pvp"])
+            hi_pvp = max(pvp_candidates, key=lambda a: a["metrics"]["pvp"])
+            key_differences.append(
+                f"Múltiplo Patrimonial (P/VP): {lo_pvp['ticker']} negocia a {lo_pvp['metrics']['pvp']:.2f}x enquanto {hi_pvp['ticker']} negocia a {hi_pvp['metrics']['pvp']:.2f}x."
+            )
+        if not key_differences:
+            key_differences.append(
+                "Os ativos possuem cobertura parcial de múltiplos em cache; a comparação prioriza score consolidado, histórico de preços e proventos persistidos."
+            )
+
+        scenario_guidance: list[str] = []
+        for h in highlights:
+            if h["criterion"] == "melhor_renda":
+                scenario_guidance.append(
+                    f"Foco em renda passiva: {h['winner_ticker']} se destaca pelo maior Dividend Yield ({h['metric_display']})."
+                )
+            elif h["criterion"] == "melhor_valuation":
+                scenario_guidance.append(
+                    f"Foco em valuation/margem de segurança: {h['winner_ticker']} apresenta o múltiplo mais descontado ({h['metric_display']})."
+                )
+            elif h["criterion"] == "melhor_qualidade":
+                scenario_guidance.append(
+                    f"Foco em qualidade operacional: {h['winner_ticker']} lidera em eficiência/ocupação ({h['metric_display']})."
+                )
+        if not scenario_guidance:
+            scenario_guidance.append(
+                f"Entre os ativos selecionados, {leader['ticker']} reúne o conjunto mais equilibrado de indicadores no momento."
+            )
+
+        risk_warnings: list[str] = []
+        if len(distinct_types) > 1:
+            risk_warnings.append(
+                f"Classes distintas comparadas ({', '.join(sorted(distinct_types))}): múltiplos como P/L, P/VP e DY não são diretamente equivalentes entre classes diferentes."
+            )
+        if len(distinct_currencies) > 1:
+            risk_warnings.append(
+                f"Moedas distintas ({', '.join(sorted(distinct_currencies))}): cotações estão expressas na moeda original de negociação de cada ativo."
+            )
+        missing_cov = [a["ticker"] for a in ranking if a["coverage_status"] not in {"FULL", "PARTIAL"}]
+        if missing_cov:
+            risk_warnings.append(
+                f"Cobertura fundamentalista limitada em cache para: {', '.join(missing_cov)}."
+            )
+
+        provider_mode = "deterministic-audit-engine"
+        is_deterministic = True
+
+        if await llm_synthesis_client.is_configured_for_db(db):
+            llm_context_assets = [
+                {
+                    "rank": a["rank"],
+                    "ticker": a["ticker"],
+                    "name": a["name"],
+                    "asset_type": a["asset_type"],
+                    "currency": a["currency"],
+                    "last_price": a["last_price"],
+                    "score": a["score"],
+                    "verdict_label": a["verdict_label"],
+                    "metrics": a["metrics"],
+                    "pros": a["pros"],
+                    "cons": a["cons"],
+                    "reports_count": a["reports_count"],
+                    "latest_report_title": a["latest_report_title"],
+                    "latest_report_excerpt": a["latest_report_excerpt"],
+                }
+                for a in ranking
+            ]
+            llm_res = await llm_synthesis_client.synthesize_text(
+                system_prompt=(
+                    "Você é o Analista Comparativo Fundamentalista de IA do SGI v2. "
+                    "Confronte os ativos fornecidos abaixo e retorne SEMPRE JSON válido com as chaves: "
+                    "executive_summary (string de 1 a 2 parágrafos comparando diretamente os ativos), "
+                    "key_differences (list[str], 3 a 5 diferenças concretas com números reais), "
+                    "scenario_guidance (list[str], 2 a 4 leituras por perfil/objetivo: renda, valuation, qualidade, risco), "
+                    "risk_warnings (list[str], 1 a 4 ressalvas importantes), "
+                    "asset_summaries (object mapeando TICKER -> resumo comparativo curto de 1-2 frases). "
+                    "REGRAS INVIOLÁVEIS: Use EXCLUSIVAMENTE os preços, múltiplos, retornos e trechos de relatórios "
+                    "fornecidos no JSON. Nunca invente cotações nem dê recomendação direta de compra ou venda."
+                ),
+                user_prompt=json.dumps(
+                    {
+                        "assets": llm_context_assets,
+                        "highlights": highlights,
+                        "distinct_classes": sorted(distinct_types),
+                        "distinct_currencies": sorted(distinct_currencies),
+                    },
+                    ensure_ascii=False,
+                ),
+                max_tokens=1100,
+                expect_json=True,
+                context_label=f"compare-ai:{'-'.join(a['ticker'] for a in ranking)}",
+                db=db,
+            )
+            if llm_res and llm_res.parsed_json:
+                pj = llm_res.parsed_json
+                if pj.get("executive_summary"):
+                    executive_summary = str(pj["executive_summary"])
+                for field_name, target_list in (
+                    ("key_differences", key_differences),
+                    ("scenario_guidance", scenario_guidance),
+                    ("risk_warnings", risk_warnings),
+                ):
+                    raw_items = pj.get(field_name)
+                    if isinstance(raw_items, list):
+                        cleaned = [str(x).strip() for x in raw_items if str(x).strip()]
+                        if cleaned:
+                            target_list[:] = cleaned[:5]
+                summaries_map = pj.get("asset_summaries")
+                if isinstance(summaries_map, dict):
+                    for item in ranking:
+                        s_txt = summaries_map.get(item["ticker"])
+                        if s_txt and str(s_txt).strip():
+                            item["summary"] = str(s_txt).strip()
+                provider_mode = f"llm:{llm_res.provider}:{llm_res.model}"
+                is_deterministic = False
+
+        # Limpa excerpt longo antes de serializar resposta HTTP
+        public_ranking = [
+            {k: v for k, v in item.items() if k != "latest_report_excerpt"}
+            for item in ranking
+        ]
+
+        return {
+            "compared_count": len(public_ranking),
+            "distinct_classes": sorted(distinct_types),
+            "distinct_currencies": sorted(distinct_currencies),
+            "executive_summary": executive_summary,
+            "highlights": highlights,
+            "ranking": public_ranking,
+            "key_differences": key_differences,
+            "scenario_guidance": scenario_guidance,
+            "risk_warnings": risk_warnings,
+            "provider_mode": provider_mode,
+            "is_deterministic": is_deterministic,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "disclaimer": (
+                "Comparativo informativo gerado exclusivamente a partir de preços persistidos, múltiplos em cache "
+                "e documentos públicos (CVM/B3). Não constitui recomendação de compra ou venda."
+            ),
+        }
 
 
 asset_ai_analysis_service = AssetAiAnalysisService()
