@@ -175,18 +175,22 @@ async def seed_full_dividend_history(
             ).where(AssetDividend.asset_id == asset.id)
         )
     ).all()
-    existing_dates: set[date] = set()
+    authoritative_dates: set[date] = set()
+    fallback_dates: set[date] = set()
     authoritative_min_ex: date | None = None
     for ex_d, rec_d, pay_d, src in existing_rows:
+        is_authoritative = str(src or "").strip().lower() in {"b3", "brapi"}
+        target_set = authoritative_dates if is_authoritative else fallback_dates
         if ex_d is not None:
-            existing_dates.add(ex_d)
-            if str(src or "").strip().lower() in {"b3", "brapi"}:
-                if authoritative_min_ex is None or ex_d < authoritative_min_ex:
-                    authoritative_min_ex = ex_d
+            target_set.add(ex_d)
+            if is_authoritative and (
+                authoritative_min_ex is None or ex_d < authoritative_min_ex
+            ):
+                authoritative_min_ex = ex_d
         if rec_d is not None:
-            existing_dates.add(rec_d)
+            target_set.add(rec_d)
         if pay_d is not None:
-            existing_dates.add(pay_d)
+            target_set.add(pay_d)
 
     history = await _fetch_full_history(
         ticker,
@@ -211,7 +215,9 @@ async def seed_full_dividend_history(
             and event_date >= authoritative_min_ex
         ):
             continue
-        if _has_nearby_existing_date(event_date, existing_dates):
+        if _has_nearby_existing_date(event_date, authoritative_dates, tolerance_days=7):
+            continue
+        if _has_nearby_existing_date(event_date, fallback_dates, tolerance_days=5):
             continue
 
         stmt = (
@@ -235,7 +241,7 @@ async def seed_full_dividend_history(
         result = await db.execute(stmt)
         if result.rowcount and result.rowcount > 0:
             inserted += 1
-            existing_dates.add(event_date)
+            fallback_dates.add(event_date)
 
     if inserted:
         await db.flush()

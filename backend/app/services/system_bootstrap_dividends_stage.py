@@ -200,11 +200,31 @@ async def _upsert_parsed_events(
                 "related_to": parsed.related_to,
                 "remarks": parsed.remarks,
             }
+            target_val = _quantize_val(target_row.value_per_unit) or Decimal("0")
+            target_src = str(target_row.source or "").strip().lower()
+            incoming_rank = _SOURCE_PRECEDENCE.get(norm_source, 9)
+            target_rank = _SOURCE_PRECEDENCE.get(target_src, 9)
+            promoting_source = incoming_rank < target_rank
+
             # Verifica se o update causaria colisão na chave única física com outro registro
+            next_ex = parsed.ex_date if promoting_source else target_row.ex_date
+            next_record = (
+                parsed.record_date
+                if (promoting_source and parsed.record_date is not None)
+                else (
+                    target_row.record_date
+                    if target_row.record_date is not None
+                    else parsed.record_date
+                )
+            )
             next_payment = (
-                target_row.payment_date
-                if target_row.payment_date is not None
-                else parsed.payment_date
+                parsed.payment_date
+                if (promoting_source and parsed.payment_date is not None)
+                else (
+                    target_row.payment_date
+                    if target_row.payment_date is not None
+                    else parsed.payment_date
+                )
             )
             current_type = normalize_dividend_type(target_row.dividend_type)
             next_type = (
@@ -212,25 +232,21 @@ async def _upsert_parsed_events(
                 if current_type is DividendType.OUTROS and div_type is not DividendType.OUTROS
                 else current_type
             )
-            target_val = _quantize_val(target_row.value_per_unit) or Decimal("0")
-            target_src = str(target_row.source or "").strip().lower()
-            incoming_rank = _SOURCE_PRECEDENCE.get(norm_source, 9)
-            target_rank = _SOURCE_PRECEDENCE.get(target_src, 9)
             should_update_val = (
                 val_dec != target_val
                 and incoming_rank <= target_rank
                 and (
                     norm_source == target_src
-                    or incoming_rank < target_rank
+                    or promoting_source
                     or _precision_digits(val_dec) > _precision_digits(target_val)
                 )
             )
             next_val = val_dec if should_update_val else target_val
             next_key = (
                 target_row.asset_id,
-                target_row.ex_date,
+                next_ex,
                 next_type,
-                next_payment or target_row.ex_date,
+                next_payment or next_ex,
                 next_val,
             )
             collides = any(
@@ -246,7 +262,18 @@ async def _upsert_parsed_events(
                 for other in existing_rows
             )
             if not collides:
+                if next_ex != target_row.ex_date:
+                    target_row.ex_date = next_ex
+                    changed = True
+                if next_record != target_row.record_date:
+                    target_row.record_date = next_record
+                    changed = True
+                if next_payment != target_row.payment_date:
+                    target_row.payment_date = next_payment
+                    changed = True
                 for field_name, incoming_val in optional_fields.items():
+                    if field_name in {"record_date", "payment_date"}:
+                        continue
                     if incoming_val is not None and getattr(target_row, field_name) is None:
                         setattr(target_row, field_name, incoming_val)
                         changed = True
@@ -256,9 +283,7 @@ async def _upsert_parsed_events(
                 if should_update_val:
                     target_row.value_per_unit = val_dec
                     changed = True
-                if _SOURCE_PRECEDENCE.get(norm_source, 9) < _SOURCE_PRECEDENCE.get(
-                    target_src, 9
-                ):
+                if promoting_source:
                     target_row.source = norm_source
                     changed = True
 
