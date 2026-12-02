@@ -379,11 +379,13 @@ async def _load_contracts_map(
     return {int(row.id): row for row in result.scalars().all()}
 
 
-def _application_from_buy(
+def _resolve_tx_product_key(
     tx: Transaction,
     contract: Optional[FixedIncomeContract] = None,
-) -> FixedIncomeApplication:
-    name = str(tx.ticker or "RENDA_FIXA").strip().upper()
+    *,
+    default_name: str = "",
+) -> tuple[FixedIncomeKey, bool]:
+    name = str(tx.ticker or default_name).strip().upper()
     indexer, rate, maturity, benchmark_source, has_explicit = _parse_notes_with_flags(
         getattr(tx, "notes", None)
     )
@@ -394,22 +396,31 @@ def _application_from_buy(
                 rate = _decimal_from_str(contract.rate_value)
             if getattr(contract, "maturity_date", None) is not None:
                 maturity = contract.maturity_date
+            has_explicit = True
         else:
             if rate == 0 and getattr(contract, "rate_value", None) is not None:
                 rate = _decimal_from_str(contract.rate_value)
             if maturity is None and getattr(contract, "maturity_date", None) is not None:
                 maturity = contract.maturity_date
-    amount = (
-        _decimal_from_str(getattr(tx, "quantity", 0))
-        * _decimal_from_str(getattr(tx, "price", 0))
-        + _decimal_from_str(getattr(tx, "fees", 0))
-    )
     key = FixedIncomeKey(
         name=name,
         indexer=indexer,
         rate_pct=_pct(rate),
         maturity=maturity,
         benchmark_source=benchmark_source,
+    )
+    return key, has_explicit
+
+
+def _application_from_buy(
+    tx: Transaction,
+    contract: Optional[FixedIncomeContract] = None,
+) -> FixedIncomeApplication:
+    key, _ = _resolve_tx_product_key(tx, contract=contract, default_name="RENDA_FIXA")
+    amount = (
+        _decimal_from_str(getattr(tx, "quantity", 0))
+        * _decimal_from_str(getattr(tx, "price", 0))
+        + _decimal_from_str(getattr(tx, "fees", 0))
     )
     return FixedIncomeApplication(
         key=key,
@@ -431,25 +442,7 @@ def _apply_redemption(
     if redeem_amount <= 0:
         return
 
-    name = str(tx.ticker or "").strip().upper()
-    idx, rate, maturity, benchmark_source, has_explicit = _parse_notes_with_flags(
-        getattr(tx, "notes", None)
-    )
-    if contract is not None and not has_explicit:
-        idx = _normalize_indexer(getattr(contract, "indexer", None))
-        if getattr(contract, "rate_value", None) is not None:
-            rate = _decimal_from_str(contract.rate_value)
-        if getattr(contract, "maturity_date", None) is not None:
-            maturity = contract.maturity_date
-        has_explicit = True
-
-    key = FixedIncomeKey(
-        name=name,
-        indexer=idx,
-        rate_pct=_pct(rate),
-        maturity=maturity,
-        benchmark_source=benchmark_source,
-    )
+    key, has_explicit = _resolve_tx_product_key(tx, contract=contract)
 
     # Quando há metadados contratuais explícitos (notas estruturadas ou contrato),
     # exige correspondência exata de produto para nunca consumir outro título do mesmo ticker.
@@ -460,7 +453,7 @@ def _apply_redemption(
         ]
     else:
         candidates = [
-            app for app in applications if app.key.name == name and app.remaining_principal > 0
+            app for app in applications if app.key.name == key.name and app.remaining_principal > 0
         ]
 
     for app in candidates:

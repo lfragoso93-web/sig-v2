@@ -56,6 +56,7 @@ class AssetAiAnalysisService:
         reports: list[dict[str, Any]],
         latest_report_excerpt: Optional[dict[str, Any]] = None,
         news: Optional[list[dict[str, Any]]] = None,
+        db: Any = None,
     ) -> dict[str, Any]:
         ticker = str(asset.get("ticker") or "").upper()
         asset_type = str(asset.get("asset_type") or enrichment.get("asset_class") or "ACAO").upper()
@@ -202,7 +203,7 @@ class AssetAiAnalysisService:
             ),
         }
 
-        if llm_synthesis_client.is_configured():
+        if await llm_synthesis_client.is_configured_for_db(db):
             prompt = (
                 "Confronte os múltiplos fundamentalistas, histórico de preços, proventos, notícias recentes e o trecho "
                 "do último Relatório Gerencial / ITR / DFP abaixo para entregar um resumo executivo objetivo (1 parágrafo denso) "
@@ -219,6 +220,7 @@ class AssetAiAnalysisService:
                 user_prompt=prompt,
                 max_tokens=480,
                 context_label=f"asset-ai:{ticker}",
+                db=db,
             )
             if llm_res and llm_res.text:
                 base_payload["executive_summary"] = llm_res.text

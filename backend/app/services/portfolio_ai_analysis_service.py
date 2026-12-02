@@ -1126,6 +1126,7 @@ class PortfolioAiAnalysisService:
             reports=reports,
             latest_report_excerpt=latest_report_excerpt,
             news=news,
+            db=self.db,
         )
 
         # Análise de aderência do ativo dentro da carteira ativa

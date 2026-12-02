@@ -12,6 +12,7 @@ import logging
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import AsyncSessionLocal
 from app.core.log_safety import sanitize_log_value
 from app.models.asset import Asset
 from app.models.portfolio_position import PortfolioPosition
@@ -131,12 +132,13 @@ async def run_asset_fundamentals_refresh(
         async with semaphore:
             try:
                 if isinstance(db, AsyncSession):
-                    data = await asset_enrichment_service.get_asset_enrichment(
-                        ticker,
-                        asset_type,
-                        force_refresh=force_refresh,
-                        db=db,
-                    )
+                    async with AsyncSessionLocal() as task_db:
+                        data = await asset_enrichment_service.get_asset_enrichment(
+                            ticker,
+                            asset_type,
+                            force_refresh=force_refresh,
+                            db=task_db,
+                        )
                     try:
                         await asset_reports_and_news_service.get_reports_and_news(
                             ticker,
