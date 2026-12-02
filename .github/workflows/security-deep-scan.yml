@@ -1,8 +1,14 @@
 name: Security deep scan
 
 # Scan profundo e 100% gratuito para GitHub Free.
-# Roda no merge em main, semanalmente (segunda-feira) ou sob demanda.
+# CodeQL roda em todo PR para main (evitando novos alertas antes do merge);
+# a suite completa roda no merge em main, semanalmente (segunda-feira) ou sob demanda.
 on:
+  pull_request:
+    branches: ["main"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   push:
     branches: ["main"]
     paths-ignore:
@@ -14,11 +20,13 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
   security-events: write
   issues: write
 
 concurrency:
-  group: security-deep-scan
+  group: security-deep-scan-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -46,6 +54,7 @@ jobs:
 
   trivy-repository-and-base-images:
     name: Trivy – repository, ignore audit and base images
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -118,6 +127,7 @@ jobs:
 
   trivy-backend-image:
     name: Trivy – backend runtime image
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -166,6 +176,7 @@ jobs:
 
   trivy-frontend-image:
     name: Trivy – frontend runtime image
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -214,6 +225,7 @@ jobs:
 
   dependency-audits:
     name: Dependency audits – pip-audit and npm audit
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -241,6 +253,7 @@ jobs:
 
   static-security-and-invariants:
     name: SAST & Code Inconsistency – Ruff, Semgrep CE and Doctor
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

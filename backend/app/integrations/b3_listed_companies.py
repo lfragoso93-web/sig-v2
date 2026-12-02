@@ -8,6 +8,7 @@ import json
 import re
 from datetime import date
 from typing import Any
+from urllib.parse import quote, urlparse
 
 import httpx
 
@@ -19,6 +20,12 @@ B3_LISTED_COMPANIES_SOURCE = (
     "https://sistemaswebb3-listados.b3.com.br/listedCompaniesPage"
 )
 B3_LISTED_PAGE_SIZE = 120
+_B3_ALLOWED_ENDPOINTS: dict[str, str] = {
+    "GetListedSupplementCompany": "GetListedSupplementCompany",
+    "GetListedSupplementBDR": "GetListedSupplementBDR",
+    "GetListedCashDividends": "GetListedCashDividends",
+    "GetListStructuredReports": "GetListStructuredReports",
+}
 
 
 class B3ListedCompaniesError(RuntimeError):
@@ -29,6 +36,9 @@ def b3_service_path(
     endpoint: str,
     parameters: dict[str, Any],
 ) -> str:
+    safe_endpoint = _B3_ALLOWED_ENDPOINTS.get(endpoint)
+    if safe_endpoint is None:
+        raise B3ListedCompaniesError(f"B3 endpoint nao permitido: {endpoint}")
     encoded = base64.b64encode(
         json.dumps(
             parameters,
@@ -36,14 +46,24 @@ def b3_service_path(
             separators=(",", ":"),
         ).encode("utf-8")
     ).decode("ascii")
-    return f"{endpoint}/{encoded}"
+    safe_encoded = quote(encoded, safe="=")
+    return f"{safe_endpoint}/{safe_encoded}"
 
 
 def issuer_code_from_ticker(ticker: str) -> str:
-    code = re.sub(r"\d+$", "", ticker.strip().upper())
-    if not code or code == ticker.strip().upper():
+    normalized = ticker.strip().upper()
+    code = normalized.rstrip("0123456789")
+    if not code or code == normalized or len(code) < 2 or len(code) > 8:
         raise B3ListedCompaniesError(
             f"ticker B3 sem codigo de emissor resolvivel: {ticker}"
+        )
+    if not code.isalnum():
+        raise B3ListedCompaniesError(
+            f"ticker B3 contem caracteres invalidos: {ticker}"
+        )
+    if not code.isascii():
+        raise B3ListedCompaniesError(
+            f"ticker B3 contem caracteres nao-ASCII: {ticker}"
         )
     return code
 
@@ -78,6 +98,15 @@ class B3ListedCompaniesClient:
 
     async def _get_json(self, endpoint: str, parameters: dict[str, Any]) -> Any:
         url = f"{self._base_url}/{b3_service_path(endpoint, parameters)}"
+        parsed_base = urlparse(self._base_url)
+        parsed_url = urlparse(url)
+        if (
+            parsed_url.scheme != parsed_base.scheme
+            or parsed_url.netloc != parsed_base.netloc
+        ):
+            raise B3ListedCompaniesError(
+                f"URL B3 invalida para endpoint {endpoint}"
+            )
         last_exc: Exception | None = None
         for attempt in range(3):
             try:

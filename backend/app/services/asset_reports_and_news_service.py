@@ -29,7 +29,6 @@ import time
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Optional
-from urllib.parse import quote_plus
 
 import defusedxml.ElementTree as ET
 import httpx
@@ -543,11 +542,16 @@ class AssetReportsAndNewsService:
         else:
             query = f'"{clean_ticker}" {asset_name or ""} mercado financeiro when:45d'.strip()
 
-        url = f"{GOOGLE_NEWS_RSS_URL}?q={quote_plus(query)}&hl=pt-BR&gl=BR&ceid=BR:pt-419"
         try:
             async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
                 resp = await client.get(
-                    url,
+                    GOOGLE_NEWS_RSS_URL,
+                    params={
+                        "q": query,
+                        "hl": "pt-BR",
+                        "gl": "BR",
+                        "ceid": "BR:pt-419",
+                    },
                     headers={"User-Agent": "Mozilla/5.0 (compatible; SGI/2.0)"},
                 )
                 if resp.status_code != 200 or not resp.text:

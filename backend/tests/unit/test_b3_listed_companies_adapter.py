@@ -33,10 +33,15 @@ def test_b3_service_path_encodes_compact_json_as_base64() -> None:
 def test_issuer_code_and_b3_date_parsing() -> None:
     assert issuer_code_from_ticker("NIKE34") == "NIKE"
     assert issuer_code_from_ticker("PETR4") == "PETR"
+    assert issuer_code_from_ticker("B3SA3") == "B3SA"
+    assert issuer_code_from_ticker("A1AP34") == "A1AP"
     assert parse_b3_date("10/09/2026") == date(2026, 10, 9)
     assert parse_b3_date("2026-10-09") == date(2026, 10, 9)
+    for invalid in ("BTC", "../admin4", "PETR/..4", "A4", "ABCDEFGHI4"):
+        with pytest.raises(B3ListedCompaniesError):
+            issuer_code_from_ticker(invalid)
     with pytest.raises(B3ListedCompaniesError):
-        issuer_code_from_ticker("BTC")
+        b3_service_path("EvilEndpoint", {"issuingCompany": "PETR"})
 
 
 @pytest.mark.asyncio
