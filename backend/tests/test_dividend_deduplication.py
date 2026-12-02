@@ -346,7 +346,9 @@ async def test_deduplication_cleans_real_patterns_and_preserves_legitimate_event
     ).scalars().all()
     assert len(wege_rows) == 2
     assert wege_rows[0].dividend_type is DividendType.DIVIDENDO
+    assert wege_rows[0].source == "b3"
     assert wege_rows[0].payment_date == date(2025, 3, 28)
+    assert Decimal(str(wege_rows[0].value_per_unit)) == Decimal("0.30363042")
     assert wege_rows[1].dividend_type is DividendType.JCP
 
     mtre_rows = (
@@ -566,3 +568,46 @@ async def test_brapi_does_not_overwrite_official_b3_amount_even_with_more_decima
     assert rows[0].source == "b3"
     assert rows[0].payment_date == date(2026, 4, 28)
     assert Decimal(str(rows[0].value_per_unit)) == Decimal("0.12000000")
+
+
+@pytest.mark.asyncio
+async def test_same_source_distinct_approval_dates_are_not_merged_when_one_is_undated(
+    db: AsyncSession,
+) -> None:
+    itub = Asset(ticker="ITUB4", name="Itau", asset_type="ACAO", currency="BRL")
+    db.add(itub)
+    await db.flush()
+
+    db.add_all(
+        [
+            AssetDividend(
+                asset_id=itub.id,
+                record_date=date(2025, 7, 10),
+                ex_date=date(2025, 7, 11),
+                payment_date=None,
+                approved_on=date(2025, 6, 1),
+                dividend_type=DividendType.DIVIDENDO,
+                value_per_unit=Decimal("0.12000000"),
+                source="b3",
+            ),
+            AssetDividend(
+                asset_id=itub.id,
+                record_date=date(2025, 7, 10),
+                ex_date=date(2025, 7, 11),
+                payment_date=date(2025, 8, 1),
+                approved_on=date(2025, 7, 1),
+                dividend_type=DividendType.DIVIDENDO,
+                value_per_unit=Decimal("0.12300000"),
+                source="b3",
+            ),
+        ]
+    )
+    await db.commit()
+
+    report = await cleanup_duplicate_dividends(db, dry_run=False)
+    assert report["rows_deleted"] == 0
+
+    remaining = (
+        await db.execute(select(AssetDividend).where(AssetDividend.asset_id == itub.id))
+    ).scalars().all()
+    assert len(remaining) == 2

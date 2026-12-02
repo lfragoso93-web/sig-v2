@@ -282,6 +282,14 @@ def match_duplicate_pair(
     if not same_event_date:
         return None
 
+    approvals_compatible = (
+        left.approved_on is None
+        or right.approved_on is None
+        or left.approved_on == right.approved_on
+    )
+    if not approvals_compatible:
+        return None
+
     # Caso 1: registro preliminar sem payment_date duplicado por registro já confirmado
     if (left.payment_date is None) != (right.payment_date is None):
         if _values_within_tolerance(left.value_per_unit, right.value_per_unit):
@@ -291,12 +299,7 @@ def match_duplicate_pair(
     # Caso 2: ambos têm exatamente a mesma payment_date (ou ambos None),
     # approved_on compatível e valor alterado dentro da faixa de atualização Selic/precisão
     if left.payment_date == right.payment_date:
-        approvals_compatible = (
-            left.approved_on is None
-            or right.approved_on is None
-            or left.approved_on == right.approved_on
-        )
-        if approvals_compatible and _values_within_tolerance(
+        if _values_within_tolerance(
             left.value_per_unit,
             right.value_per_unit,
         ):
@@ -308,23 +311,30 @@ def match_duplicate_pair(
 def _survivor_rank(item: EventSnapshot) -> tuple:
     """Chave de ordenação ascendente: menor tupla = melhor registro canônico."""
     is_fallback = 1 if item.source in _FALLBACK_SOURCES else 0
+    source_rank = _SOURCE_RANK.get(item.source, 9)
     # Yahoo grava payment_date=ex_date artificialmente; não premiar isso como data real
     has_real_payment = 0 if (item.payment_date is not None and not is_fallback) else 1
     has_record_date = 0 if item.record_date is not None else 1
     has_approved_on = 0 if item.approved_on is not None else 1
-    source_rank = _SOURCE_RANK.get(item.source, 9)
     precision_rank = -_decimal_precision_digits(item.value_per_unit)
     # Em empate dentro da mesma fonte (ex.: atualização Selic posterior), prefere o id mais recente
     newest_rank = -item.id
     return (
         is_fallback,
+        source_rank,
         has_real_payment,
         has_record_date,
-        source_rank,
         has_approved_on,
         precision_rank,
         newest_rank,
     )
+
+
+def _cluster_anchor_rank(item: EventSnapshot) -> tuple:
+    """Ordenação para ancoragem de clusters: registros com data de pagamento real primeiro."""
+    is_fallback = 1 if item.source in _FALLBACK_SOURCES else 0
+    has_real_payment = 0 if (item.payment_date is not None and not is_fallback) else 1
+    return (has_real_payment, _survivor_rank(item))
 
 
 def _find_same_source_aggregate_ids(events: Sequence[EventSnapshot]) -> set[int]:
@@ -472,7 +482,7 @@ def plan_asset_dividend_deduplication(
     #    já presentes no cluster. Se um registro sem payment_date casar com múltiplas
     #    parcelas distintas, resolve 1-para-1 em um único cluster sem jamais fundir
     #    parcelas legítimas entre si.
-    ranked_all = sorted(non_shadowed, key=_survivor_rank)
+    ranked_all = sorted(non_shadowed, key=_cluster_anchor_rank)
     clusters_list: list[list[EventSnapshot]] = []
     cluster_reasons: dict[tuple[int, int], str] = {}
 
