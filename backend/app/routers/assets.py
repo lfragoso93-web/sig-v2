@@ -459,7 +459,7 @@ async def compare_assets_ai_analysis(
             select(AssetDividend)
             .where(
                 AssetDividend.asset_id.in_(payload.asset_ids),
-                AssetDividend.ex_date >= div_cutoff,
+                func.coalesce(AssetDividend.payment_date, AssetDividend.ex_date) >= div_cutoff,
             )
             .order_by(AssetDividend.asset_id.asc(), AssetDividend.ex_date.desc())
         )
