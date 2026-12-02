@@ -644,10 +644,12 @@ class PortfolioAiAnalysisService:
             if raw_price is None or raw_price <= 0:
                 return None, None, "unavailable"
 
-            is_usd = (
-                str(getattr(db_asset, "currency", "BRL") or "BRL").upper() == "USD"
-                or norm_type in _USD_ASSET_TYPES
-            )
+            resolved_type = _normalize_asset_type(getattr(db_asset, "asset_type", None))
+            resolved_currency = getattr(db_asset, "currency", None)
+            if resolved_currency:
+                is_usd = str(resolved_currency).upper() == "USD"
+            else:
+                is_usd = resolved_type in _USD_ASSET_TYPES
             if is_usd:
                 fx = await load_latest_usd_brl_rate(self.db)
                 if fx is None or fx.rate <= 0:

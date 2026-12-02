@@ -312,6 +312,7 @@ def _suggest_routes(
 async def _synthesize_answer_with_llm(
     question: str,
     sources: list[HelpChatSource],
+    db: object | None = None,
 ) -> str | None:
     if not sources:
         return None
@@ -343,6 +344,7 @@ async def _synthesize_answer_with_llm(
         "estritamente às funcionalidades, regras financeiras e navegação da interface."
     )
 
+    from sqlalchemy.ext.asyncio import AsyncSession
     from app.services.llm_synthesis_client import llm_synthesis_client
 
     llm_res = await llm_synthesis_client.synthesize_text(
@@ -356,6 +358,7 @@ async def _synthesize_answer_with_llm(
         temperature=0.2,
         timeout_seconds=10.0,
         context_label="help-chat",
+        db=db if isinstance(db, AsyncSession) else None,
     )
     if llm_res and llm_res.text:
         return llm_res.text
@@ -506,7 +509,10 @@ class HelpDocumentChatService:
         )
 
     async def answer_async(
-        self, question: str, limit: int = 3
+        self,
+        question: str,
+        limit: int = 3,
+        db: object | None = None,
     ) -> HelpChatResponse:
         sources, _ = self._retrieve_sources(question, limit=limit)
         if not sources:
@@ -519,7 +525,7 @@ class HelpDocumentChatService:
 
         routes = _suggest_routes(question, sources)
 
-        llm_answer = await _synthesize_answer_with_llm(question, sources)
+        llm_answer = await _synthesize_answer_with_llm(question, sources, db=db)
         if llm_answer:
             return HelpChatResponse(
                 answer=llm_answer,

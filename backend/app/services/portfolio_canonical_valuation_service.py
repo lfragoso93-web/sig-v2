@@ -356,21 +356,31 @@ async def _fixed_income_totals_at_date(
         ]
 
     applications = []
+    rf_total_bought = _ZERO
+    rf_total_sold = _ZERO
     for tx in fixed_income_transactions:
+        qty = Decimal(str(getattr(tx, "quantity", 0) or 0))
+        price = Decimal(str(getattr(tx, "price", 0) or 0))
+        fees = Decimal(str(getattr(tx, "fees", 0) or 0))
         if _is_buy(tx.operation):
+            rf_total_bought += qty * price + fees
             application = _application_from_buy(tx)
             if application.invested_amount > 0:
                 applications.append(application)
         elif _is_sell(tx.operation):
+            rf_total_sold += qty * price - fees
             _apply_redemption(applications, tx)
 
     valuations = await _aggregate_applications(db, applications, target_date)
     invested = sum((item.invested_amount for item in valuations), _ZERO).quantize(_MONEY)
     current = sum((item.current_value for item in valuations), _ZERO).quantize(_MONEY)
+    redeemed_principal = rf_total_bought - invested
+    realized = (rf_total_sold - redeemed_principal).quantize(_MONEY)
     return {
         "invested_amount": invested,
         "current_value": current,
         "income_amount": (current - invested).quantize(_MONEY),
+        "realized_pnl": realized,
     }
 
 
@@ -498,7 +508,14 @@ async def calculate_canonical_portfolio_totals(
     fixed_income_base_realized = Decimal(
         str(totals.get("fixed_income_base_realized_pnl", _ZERO))
     )
-    realized_pnl = Decimal(str(totals["realized_pnl"])) - fixed_income_base_realized
+    fixed_income_dedicated_realized = Decimal(
+        str(fixed_income.get("realized_pnl", _ZERO))
+    )
+    realized_pnl = (
+        Decimal(str(totals["realized_pnl"]))
+        - fixed_income_base_realized
+        + fixed_income_dedicated_realized
+    )
     total_pnl = realized_pnl + unrealized_pnl
     invested_total = Decimal(str(totals["invested_total"]))
 

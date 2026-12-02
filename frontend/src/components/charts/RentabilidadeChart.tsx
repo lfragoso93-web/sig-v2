@@ -193,27 +193,55 @@ export default function RentabilidadeChart({ portfolioId }: { portfolioId: numbe
     let hasIpca = false
 
     if (isDaily) {
-      const benchmarkByDate = new Map(
-        (dailyBenchmarks?.points ?? []).map(point => [point.date, point]),
+      const sortedSnapshots = [...(daily ?? [])].sort((a, b) =>
+        a.date.slice(0, 10).localeCompare(b.date.slice(0, 10)),
       )
-      return (daily ?? []).map(point => {
+      const sortedBenchmarks = [...(dailyBenchmarks?.points ?? [])].sort((a, b) =>
+        a.date.localeCompare(b.date),
+      )
+      let benchIdx = 0
+      const firstDayKey = sortedSnapshots[0]?.date.slice(0, 10)
+      if (firstDayKey) {
+        while (benchIdx < sortedBenchmarks.length && sortedBenchmarks[benchIdx].date < firstDayKey) {
+          benchIdx += 1
+        }
+      }
+
+      return sortedSnapshots.map(point => {
         const dayKey = point.date.slice(0, 10)
-        const benchmark = benchmarkByDate.get(dayKey)
         const carteiraDia = Number(point.daily_return_pct ?? 0)
         accCarteiraFactor *= 1 + carteiraDia / 100
         const carteiraCrescimento = Number(((accCarteiraFactor - 1) * 100).toFixed(4))
         const carteiraDesdeInicio = Number(point.accumulated_return_pct ?? carteiraCrescimento)
 
-        const ibovDia = benchmark?.ibov_daily_pct ?? undefined
-        if (ibovDia != null && Number.isFinite(ibovDia)) {
-          accIbovFactor *= 1 + ibovDia / 100
-          hasIbov = true
+        // Compõe todos os retornos de benchmark ocorridos até dayKey (inclusive datas puladas por lacuna)
+        let intervalIbovFactor = 1
+        let intervalCdiFactor = 1
+        let hasIntervalIbov = false
+        let hasIntervalCdi = false
+        while (benchIdx < sortedBenchmarks.length && sortedBenchmarks[benchIdx].date <= dayKey) {
+          const b = sortedBenchmarks[benchIdx]
+          if (b.ibov_daily_pct != null && Number.isFinite(b.ibov_daily_pct)) {
+            intervalIbovFactor *= 1 + b.ibov_daily_pct / 100
+            accIbovFactor *= 1 + b.ibov_daily_pct / 100
+            hasIntervalIbov = true
+            hasIbov = true
+          }
+          if (b.cdi_daily_pct != null && Number.isFinite(b.cdi_daily_pct)) {
+            intervalCdiFactor *= 1 + b.cdi_daily_pct / 100
+            accCdiFactor *= 1 + b.cdi_daily_pct / 100
+            hasIntervalCdi = true
+            hasCdi = true
+          }
+          benchIdx += 1
         }
-        const cdiDia = benchmark?.cdi_daily_pct ?? undefined
-        if (cdiDia != null && Number.isFinite(cdiDia)) {
-          accCdiFactor *= 1 + cdiDia / 100
-          hasCdi = true
-        }
+
+        const ibovDia = hasIntervalIbov
+          ? Number(((intervalIbovFactor - 1) * 100).toFixed(4))
+          : undefined
+        const cdiDia = hasIntervalCdi
+          ? Number(((intervalCdiFactor - 1) * 100).toFixed(4))
+          : undefined
 
         const ibovCrescimento = hasIbov ? Number(((accIbovFactor - 1) * 100).toFixed(4)) : undefined
         const cdiCrescimento = hasCdi ? Number(((accCdiFactor - 1) * 100).toFixed(4)) : undefined

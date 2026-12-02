@@ -451,14 +451,17 @@ def _apply_redemption(
         benchmark_source=benchmark_source,
     )
 
-    # Primeiro tenta casar pela chave completa quando há metadados explícitos;
-    # se não encontrar correspondência exata (ex.: texto livre nas notas), cai para nome.
-    exact_candidates = [
-        app for app in applications if app.key == key and app.remaining_principal > 0
-    ] if has_explicit else []
-    candidates = exact_candidates or [
-        app for app in applications if app.key.name == name and app.remaining_principal > 0
-    ]
+    # Quando há metadados contratuais explícitos (notas estruturadas ou contrato),
+    # exige correspondência exata de produto para nunca consumir outro título do mesmo ticker.
+    # Somente resgates sem metadados explícitos (ex.: observação em texto livre) fazem fallback por nome.
+    if has_explicit:
+        candidates = [
+            app for app in applications if app.key == key and app.remaining_principal > 0
+        ]
+    else:
+        candidates = [
+            app for app in applications if app.key.name == name and app.remaining_principal > 0
+        ]
 
     for app in candidates:
         if redeem_amount <= 0:
