@@ -714,3 +714,15 @@ async def test_collapsed_aggregate_protects_similar_sibling_components_from_merg
         Decimal("0.10000000"),
         Decimal("0.10400000"),
     ]
+
+    # Segunda execução consecutiva deve ser 100% idempotente (0 remoções)
+    second_report = await cleanup_duplicate_dividends(db, dry_run=False)
+    assert second_report["rows_deleted"] == 0
+    remaining_after = (
+        await db.execute(
+            select(AssetDividend)
+            .where(AssetDividend.asset_id == bbas.id)
+            .order_by(AssetDividend.value_per_unit.asc())
+        )
+    ).scalars().all()
+    assert len(remaining_after) == 2

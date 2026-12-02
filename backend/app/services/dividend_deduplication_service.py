@@ -71,6 +71,16 @@ _MERGEABLE_METADATA_FIELDS = (
 )
 
 
+_AGGREGATE_COMPONENT_GROUP_KEY = "canonicalAggregateComponentGroup"
+
+
+def _aggregate_component_group(raw_payload: dict[str, Any] | None) -> str | None:
+    if not isinstance(raw_payload, dict):
+        return None
+    val = raw_payload.get(_AGGREGATE_COMPONENT_GROUP_KEY)
+    return str(val) if val else None
+
+
 def _norm_source(source: str | None) -> str:
     return str(source or "").strip().lower()
 
@@ -315,6 +325,12 @@ def match_duplicate_pair(
     # Caso 2: ambos têm exatamente a mesma payment_date (ou ambos None),
     # approved_on compatível e valor alterado dentro da faixa de atualização Selic/precisão
     if left.payment_date == right.payment_date:
+        left_comp_group = _aggregate_component_group(left.raw_payload)
+        if (
+            left_comp_group is not None
+            and left_comp_group == _aggregate_component_group(right.raw_payload)
+        ):
+            return None
         if _values_within_tolerance(
             left.value_per_unit,
             right.value_per_unit,
@@ -403,6 +419,7 @@ class AssetDeduplicationPlan:
     delete_ids: dict[int, str]
     merge_into: dict[int, list[int]]
     reclassify_ids: dict[int, DividendType]
+    protected_component_groups: dict[int, str]
     samples: list[dict[str, Any]]
 
 
@@ -457,6 +474,11 @@ def plan_asset_dividend_deduplication(
 
     # 3. Remoção de linhas agregadas redundantes da mesma fonte
     aggregate_ids, protected_component_pairs = _find_same_source_aggregate_ids(active)
+    protected_component_groups: dict[int, str] = {}
+    for left_id, right_id in protected_component_pairs:
+        group_tag = f"agg:{asset_id}:{left_id}:{right_id}"
+        protected_component_groups[left_id] = group_tag
+        protected_component_groups[right_id] = group_tag
     if aggregate_ids:
         remaining: list[EventSnapshot] = []
         for snap in active:
@@ -636,6 +658,7 @@ def plan_asset_dividend_deduplication(
         delete_ids=delete_ids,
         merge_into=dict(merge_into),
         reclassify_ids=reclassify_ids,
+        protected_component_groups=protected_component_groups,
         samples=samples,
     )
 
@@ -894,6 +917,15 @@ async def cleanup_duplicate_dividends(
             metadata_enriched_count += 1
 
     for plan, row_by_id in plans:
+        for row_id, group_tag in plan.protected_component_groups.items():
+            row = row_by_id.get(row_id)
+            if row is not None and row_id not in plan.delete_ids:
+                updated_payload = dict(row.raw_payload) if isinstance(row.raw_payload, dict) else {}
+                if updated_payload.get(_AGGREGATE_COMPONENT_GROUP_KEY) != group_tag:
+                    updated_payload[_AGGREGATE_COMPONENT_GROUP_KEY] = group_tag
+                    row.raw_payload = updated_payload
+                    metadata_enriched_count += 1
+
         for row_id, new_type in plan.reclassify_ids.items():
             row = row_by_id.get(row_id)
             if row is not None and _enum_dividend_type(row.dividend_type) != new_type:
