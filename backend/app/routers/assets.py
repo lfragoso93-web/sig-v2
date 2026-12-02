@@ -511,7 +511,7 @@ async def compare_assets_ai_analysis(
                 "last_price_updated_at": asset.last_price_updated_at.isoformat() if asset.last_price_updated_at else None,
             },
             "enrichment": enrichment,
-            "price_history": prices_by_asset[aid][-365:],
+            "price_history": prices_by_asset[aid][-400:],
             "dividends": asset_divs,
             "reports": rep_news.get("reports") or [],
             "latest_report_excerpt": rep_news.get("latest_report_excerpt"),

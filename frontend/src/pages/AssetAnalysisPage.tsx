@@ -574,16 +574,21 @@ export default function AssetAnalysisPage() {
   const [qaAnswer, setQaAnswer] = useState<AssetQaAnswer | null>(null)
   const [qaLoading, setQaLoading] = useState(false)
   const [qaError, setQaError] = useState<string | null>(null)
+  const qaRequestIdRef = useRef(0)
 
   useEffect(() => {
+    qaRequestIdRef.current += 1
     setQaInput('')
     setQaAnswer(null)
     setQaError(null)
+    setQaLoading(false)
   }, [targetIdentifier])
 
   async function handleAskAssetAi(rawQuestion?: string) {
     const q = (rawQuestion ?? qaInput).trim()
     if (!q || !data?.asset) return
+    const reqId = qaRequestIdRef.current + 1
+    qaRequestIdRef.current = reqId
     setQaInput(q)
     setQaLoading(true)
     setQaError(null)
@@ -592,11 +597,15 @@ export default function AssetAnalysisPage() {
       const res = await api.post<AssetQaAnswer>(`/assets/analysis/${encodeURIComponent(String(identifier))}/ask`, {
         question: q,
       })
+      if (qaRequestIdRef.current !== reqId) return
       setQaAnswer(res.data)
     } catch {
+      if (qaRequestIdRef.current !== reqId) return
       setQaError('Não foi possível consultar a IA para este ativo agora. Tente novamente.')
     } finally {
-      setQaLoading(false)
+      if (qaRequestIdRef.current === reqId) {
+        setQaLoading(false)
+      }
     }
   }
 

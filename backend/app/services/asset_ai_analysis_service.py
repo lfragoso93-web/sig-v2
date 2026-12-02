@@ -341,6 +341,7 @@ class AssetAiAnalysisService:
                 "period_high": None,
                 "return_30d_pct": None,
                 "return_90d_pct": None,
+                "return_1y_pct": None,
                 "return_period_pct": None,
                 "trend_label": "Sem série histórica",
             }
@@ -372,6 +373,7 @@ class AssetAiAnalysisService:
 
         ret_30 = _window_return(30)
         ret_90 = _window_return(90)
+        ret_1y = _window_return(365)
         ret_period = ((latest / first) - 1.0) * 100.0 if first > 0 and len(closes) >= 2 else None
 
         if ret_90 is not None:
@@ -393,6 +395,7 @@ class AssetAiAnalysisService:
             "period_high": round(max(closes), 4),
             "return_30d_pct": round(ret_30, 2) if ret_30 is not None else None,
             "return_90d_pct": round(ret_90, 2) if ret_90 is not None else None,
+            "return_1y_pct": round(ret_1y, 2) if ret_1y is not None else None,
             "return_period_pct": round(ret_period, 2) if ret_period is not None else None,
             "trend_label": trend,
         }
@@ -976,21 +979,38 @@ class AssetAiAnalysisService:
             distinct_currencies.add(currency)
 
             stk = enrichment.get("stock_fundamentals") or {}
+            bdr = enrichment.get("bdr_indicators") or {}
             fii = enrichment.get("fii_indicators") or {}
             div_m = enrichment.get("dividend_metrics") or {}
             p_trend = ev.get("price_trend") or {}
             d_out = ev.get("dividend_outlook") or {}
 
-            pe = _flt(stk.get("pe"))
-            pvp = _flt(fii.get("pvp") if asset_type == "FII" else stk.get("pb"))
-            dy = (
-                _flt(d_out.get("estimated_dy_12m_pct"))
-                or _pct_val(div_m.get("dy_12m"))
-                or _pct_val(fii.get("dividend_yield") if asset_type == "FII" else stk.get("dividend_yield"))
+            equity_src = stk if stk else (bdr if asset_type == "BDR" else {})
+            pe = _flt(equity_src.get("pe"))
+            if pe is None and bdr:
+                pe = _flt(bdr.get("pe"))
+            pvp = _flt(fii.get("pvp") if asset_type == "FII" else equity_src.get("pb"))
+            if pvp is None and asset_type != "FII" and bdr:
+                pvp = _flt(bdr.get("pb") or bdr.get("pvp"))
+
+            raw_dy = _flt(d_out.get("estimated_dy_12m_pct"))
+            if raw_dy is None:
+                raw_dy = _pct_val(div_m.get("dy_12m"))
+            if raw_dy is None:
+                raw_dy = _pct_val(
+                    fii.get("dividend_yield")
+                    if asset_type == "FII"
+                    else (equity_src.get("dividend_yield") if equity_src.get("dividend_yield") is not None else bdr.get("dividend_yield"))
+                )
+            dy = raw_dy
+            roe = _pct_val(equity_src.get("roe") if equity_src.get("roe") is not None else bdr.get("roe"))
+            net_margin = _pct_val(
+                equity_src.get("net_margin")
+                if equity_src.get("net_margin") is not None
+                else bdr.get("net_margin")
             )
-            roe = _pct_val(stk.get("roe"))
-            net_margin = _pct_val(stk.get("net_margin"))
-            vacancy = _pct_val(fii.get("physical_vacancy") or fii.get("financial_vacancy"))
+            phys_vac = _pct_val(fii.get("physical_vacancy"))
+            vacancy = phys_vac if phys_vac is not None else _pct_val(fii.get("financial_vacancy"))
             ret_1y = _flt(p_trend.get("return_1y_pct"))
             ret_90d = _flt(p_trend.get("return_90d_pct"))
             ret_30d = _flt(p_trend.get("return_30d_pct"))
