@@ -130,20 +130,27 @@ async def run_asset_fundamentals_refresh(
     async def _process_single(ticker: str, asset_type: str) -> None:
         async with semaphore:
             try:
-                data = await asset_enrichment_service.get_asset_enrichment(
-                    ticker,
-                    asset_type,
-                    force_refresh=force_refresh,
-                    db=db,
-                )
-                try:
-                    await asset_reports_and_news_service.get_reports_and_news(
+                if isinstance(db, AsyncSession):
+                    data = await asset_enrichment_service.get_asset_enrichment(
                         ticker,
-                        asset_type=asset_type,
-                        enrichment=data,
+                        asset_type,
+                        force_refresh=force_refresh,
+                        db=db,
                     )
-                except Exception:
-                    pass
+                    try:
+                        await asset_reports_and_news_service.get_reports_and_news(
+                            ticker,
+                            asset_type=asset_type,
+                            enrichment=data,
+                        )
+                    except Exception:
+                        pass
+                else:
+                    data = await asset_enrichment_service.get_asset_enrichment(
+                        ticker,
+                        asset_type,
+                        force_refresh=force_refresh,
+                    )
                 if data.get("crypto_indicators"):
                     stats["crypto"] += 1
                 elif data.get("treasury_indicators"):

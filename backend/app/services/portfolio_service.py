@@ -102,10 +102,14 @@ def _cache_key(portfolio_id: int, suffix: str) -> str:
     return portfolio_cache_key(portfolio_id, suffix)
 
 
+async def _invalidate_legacy_summary_cache(portfolio_id: int) -> None:
+    await cache_delete(_cache_key(portfolio_id, "legacy_summary"))
+
+
 async def invalidate_portfolio_cache(portfolio_id: int) -> None:
     await cache_delete(_cache_key(portfolio_id, "summary"))
-    await cache_delete(_cache_key(portfolio_id, "legacy_summary"))
     await cache_delete(_cache_key(portfolio_id, "positions"))
+    await _invalidate_legacy_summary_cache(portfolio_id)
 
 
 _TYPE_LABEL: dict[str, str] = {
