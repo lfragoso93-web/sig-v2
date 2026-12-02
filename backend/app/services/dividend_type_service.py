@@ -43,7 +43,13 @@ def normalize_dividend_type(
         or "STOCK" in normalized_category
     ):
         return DividendType.BONIFICACAO
-    if "JCP" in label or "JUROS SOBRE CAPITAL" in label:
+    if (
+        "JCP" in label
+        or "JSCP" in label
+        or "JUROS SOBRE CAPITAL" in label
+        or "JRS CAP PROPRIO" in label
+        or "JUROS S CAP" in label
+    ):
         return DividendType.JCP
     if "AMORT" in label:
         return DividendType.AMORTIZACAO

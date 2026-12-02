@@ -1018,3 +1018,81 @@ async def admin_trigger_dividend_notifications(
     """Dispara a verificação e envio de avisos de proventos creditados na data atual."""
     from app.services.dividend_notification_service import notify_daily_dividend_payments
     return await notify_daily_dividend_payments(db, force=force)
+
+
+# -----------------------------------------------------------------------------
+# Auditoria e Deduplicação de Proventos Globais (`asset_dividends`)
+# -----------------------------------------------------------------------------
+
+@router.get("/dividends/duplicates-audit", response_model=dict)
+async def admin_audit_duplicate_dividends(
+    ticker: str | None = Query(None, max_length=20),
+    sample_limit: int = Query(40, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_superadmin),
+):
+    """Auditoria somente leitura de proventos duplicados em `asset_dividends`."""
+    from app.services.dividend_deduplication_service import audit_duplicate_dividends
+
+    return await audit_duplicate_dividends(
+        db,
+        ticker=ticker,
+        sample_limit=sample_limit,
+    )
+
+
+@router.post("/dividends/deduplicate", response_model=dict)
+async def admin_deduplicate_dividends(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    dry_run: bool = Query(
+        True,
+        description="Padrão true (somente simulação). Use false para aplicar a limpeza.",
+    ),
+    rebuild_snapshots: bool = Query(
+        True,
+        description="Se true e dry_run=false, dispara recálculo de snapshots das carteiras afetadas.",
+    ),
+    ticker: str | None = Query(None, max_length=20),
+    sample_limit: int = Query(40, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    current_admin: User = Depends(require_superadmin),
+):
+    """Audita ou executa a deduplicação canônica de `asset_dividends`."""
+    from app.services.dividend_deduplication_service import cleanup_duplicate_dividends
+
+    report = await cleanup_duplicate_dividends(
+        db,
+        dry_run=dry_run,
+        ticker=ticker,
+        sample_limit=sample_limit,
+    )
+    rebuilt_portfolios: list[int] = []
+    if not dry_run:
+        await AuditLogService.log_action(
+            db=db,
+            user_id=current_admin.id,
+            action="DELETE",
+            resource_type="AssetDividend",
+            new_values={
+                "operation": "deduplicate_dividends",
+                "ticker": report.get("filter_ticker"),
+                "rows_deleted": report.get("rows_deleted", 0),
+                "rows_reclassified": report.get("rows_reclassified", 0),
+                "rows_metadata_enriched": report.get("rows_metadata_enriched", 0),
+                "affected_portfolio_ids": report.get("affected_portfolio_ids", []),
+            },
+            ip_address=request.client.host if request.client else None,
+            user_agent=sanitize_log_value(request.headers.get("user-agent", "")) or None,
+        )
+        await db.commit()
+        if rebuild_snapshots and (
+            report.get("rows_deleted", 0) > 0
+            or report.get("rows_reclassified", 0) > 0
+        ):
+            for pid in report.get("affected_portfolio_ids", []):
+                background_tasks.add_task(_run_snapshot_backfill_bg, int(pid), True)
+                rebuilt_portfolios.append(int(pid))
+
+    report["snapshot_rebuild_queued_portfolio_ids"] = rebuilt_portfolios
+    return report
