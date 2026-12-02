@@ -802,11 +802,16 @@ class AssetAiAnalysisService:
         div_stats: dict[str, Any],
         price_stats: dict[str, Any],
     ) -> str:
-        dy = _flt(div_stats.get("estimated_dy_12m_pct"))
+        dy = _flt(div_stats.get("dividend_yield_pct"))
         if dy is None:
             fii = enrichment.get("fii_indicators") or {}
             stk = enrichment.get("stock_fundamentals") or {}
-            dy = _pct_val(fii.get("dividend_yield") or stk.get("dividend_yield"))
+            bdr = enrichment.get("bdr_indicators") or {}
+            dy = _pct_val(
+                fii.get("dividend_yield")
+                if asset_type == "FII"
+                else (stk.get("dividend_yield") if stk.get("dividend_yield") is not None else bdr.get("dividend_yield"))
+            )
         if asset_type == "FII":
             return "Perfil de geração de renda recorrente (fluxo mensal de rendimentos imobiliários), sensível a juros e vacância."
         if asset_type == "TESOURO_DIRETO":
@@ -993,7 +998,7 @@ class AssetAiAnalysisService:
             if pvp is None and asset_type != "FII" and bdr:
                 pvp = _flt(bdr.get("pb") or bdr.get("pvp"))
 
-            raw_dy = _flt(d_out.get("estimated_dy_12m_pct"))
+            raw_dy = _flt(d_out.get("dividend_yield_pct"))
             if raw_dy is None:
                 raw_dy = _pct_val(div_m.get("dy_12m"))
             if raw_dy is None:
