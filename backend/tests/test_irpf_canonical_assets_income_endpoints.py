@@ -66,12 +66,29 @@ async def test_canonical_income_endpoint_returns_versioned_envelope() -> None:
         )
     ]
 
-    with (
-        patch(
-            "app.routers.irpf.read_irpf_income",
-            new=AsyncMock(return_value=(dividends, jcp)),
-        ) as calculate,
-    ):
+    bundle = SimpleNamespace(
+        dividends=dividends,
+        jcp=jcp,
+        total_dividends_brl=Decimal("80.25"),
+        total_jcp_gross_brl=Decimal("100.00"),
+        total_jcp_withholding_brl=Decimal("15.00"),
+        total_jcp_net_brl=Decimal("85.00"),
+        dividendos_acoes_br=dividends,
+        rendimentos_fii=[],
+        amortizacoes_fii=[],
+        lucro_isento_acoes_20k_brl=Decimal("0.00"),
+        renda_fixa_isenta=[],
+        renda_fixa_exclusiva=[],
+        dividendos_exterior=[],
+        total_renda_fixa_isenta_brl=Decimal("0.00"),
+        total_renda_fixa_exclusiva_brl=Decimal("0.00"),
+        total_dividendos_exterior_brl=Decimal("0.00"),
+    )
+
+    with patch(
+        "app.routers.irpf.read_irpf_income_bundle",
+        new=AsyncMock(return_value=bundle),
+    ) as calculate:
         result = await get_canonical_irpf_income(7, 2024, db, user)
 
     args, _ = calculate.await_args
@@ -83,3 +100,4 @@ async def test_canonical_income_endpoint_returns_versioned_envelope() -> None:
     assert result.total_jcp_net_brl == Decimal("85.00")
     assert result.dividends == dividends
     assert result.jcp == jcp
+    assert result.jcp[0].precisa_darf is False

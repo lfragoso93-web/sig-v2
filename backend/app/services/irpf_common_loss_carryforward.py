@@ -56,10 +56,10 @@ def compensate_common_losses(
         loss_used = Decimal(0)
         taxable_base = Decimal(0)
 
-        if assessment.exemption_applied:
-            closing = opening
-        elif realized < 0:
+        if realized < 0:
             closing = opening + abs(realized)
+        elif assessment.exemption_applied:
+            closing = opening
         else:
             loss_used = min(opening, realized)
             taxable_base = max(Decimal(0), realized - loss_used)

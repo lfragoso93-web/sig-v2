@@ -30,7 +30,9 @@ from app.services.irpf_access_service import (
     require_irpf_access,
     read_irpf_assets,
     read_irpf_capital_gains,
+    read_irpf_capital_gains_bundle,
     read_irpf_income,
+    read_irpf_income_bundle,
 )
 from app.services.irpf_canonical_export_service import build_irpf_canonical_export
 from app.services.irpf_export_service import generate_irpf_csv, generate_irpf_pdf
@@ -114,12 +116,14 @@ async def get_canonical_irpf_assets(
     access = _access_context(portfolio_id, current_user)
     items = await read_irpf_assets(db, access, year)
     total_cost = sum(Decimal(str(item.custo_total)) for item in items)
+    total_prev = sum(Decimal(str(item.situacao_anterior_brl)) for item in items)
     return IrpfAssetsAssessmentOut(
         schema_version="irpf-assets-assessment.v1",
         portfolio_id=portfolio_id,
         year=year,
         items=items,
         total_cost_brl=total_cost,
+        total_previous_cost_brl=total_prev,
     )
 
 
@@ -133,19 +137,21 @@ async def get_canonical_irpf_capital_gains(
     db: DbSession,
     current_user: CurrentUser,
 ):
-    """Retorna Ganhos de Capital em envelope público versionado."""
+    """Retorna Ganhos de Capital em envelope público versionado (motor canônico)."""
     access = _access_context(portfolio_id, current_user)
-    months = await read_irpf_capital_gains(db, access, year)
+    bundle = await read_irpf_capital_gains_bundle(db, access, year)
+    months = bundle.months
     return IrpfCapitalGainsAssessmentOut(
         schema_version="irpf-capital-gains-assessment.v1",
         portfolio_id=portfolio_id,
         year=year,
         months=months,
-        total_sales_brl=sum(Decimal(str(item.total_vendas)) for item in months),
-        total_gross_profit_brl=sum(
-            Decimal(str(item.lucro_bruto)) for item in months
-        ),
-        total_tax_due_brl=sum(Decimal(str(item.ir_a_recolher)) for item in months),
+        total_sales_brl=bundle.total_sales_brl,
+        total_gross_profit_brl=bundle.total_gross_profit_brl,
+        total_tax_due_brl=bundle.total_tax_due_brl,
+        total_exempt_stock_profit_brl=bundle.total_exempt_stock_profit_brl,
+        exterior=bundle.exterior,
+        cripto_mensal=bundle.cripto_mensal,
     )
 
 
@@ -159,23 +165,29 @@ async def get_canonical_irpf_income(
     db: DbSession,
     current_user: CurrentUser,
 ):
-    """Retorna dividendos e JCP canônicos em envelope público versionado."""
+    """Retorna rendimentos canônicos separados pelas fichas do Programa IRPF."""
     access = _access_context(portfolio_id, current_user)
-    dividends, jcp = await read_irpf_income(db, access, year)
+    b = await read_irpf_income_bundle(db, access, year)
     return IrpfIncomeAssessmentOut(
         schema_version="irpf-income-assessment.v1",
         portfolio_id=portfolio_id,
         year=year,
-        dividends=dividends,
-        jcp=jcp,
-        total_dividends_brl=sum(
-            Decimal(str(item.total_recebido)) for item in dividends
-        ),
-        total_jcp_gross_brl=sum(Decimal(str(item.total_bruto)) for item in jcp),
-        total_jcp_withholding_brl=sum(
-            Decimal(str(item.ir_retido)) for item in jcp
-        ),
-        total_jcp_net_brl=sum(Decimal(str(item.total_liquido)) for item in jcp),
+        dividends=b.dividends,
+        jcp=b.jcp,
+        total_dividends_brl=b.total_dividends_brl,
+        total_jcp_gross_brl=b.total_jcp_gross_brl,
+        total_jcp_withholding_brl=b.total_jcp_withholding_brl,
+        total_jcp_net_brl=b.total_jcp_net_brl,
+        dividendos_acoes_br=b.dividendos_acoes_br,
+        rendimentos_fii=b.rendimentos_fii,
+        amortizacoes_fii=b.amortizacoes_fii,
+        lucro_isento_acoes_20k_brl=b.lucro_isento_acoes_20k_brl,
+        renda_fixa_isenta=b.renda_fixa_isenta,
+        renda_fixa_exclusiva=b.renda_fixa_exclusiva,
+        dividendos_exterior=b.dividendos_exterior,
+        total_renda_fixa_isenta_brl=b.total_renda_fixa_isenta_brl,
+        total_renda_fixa_exclusiva_brl=b.total_renda_fixa_exclusiva_brl,
+        total_dividendos_exterior_brl=b.total_dividendos_exterior_brl,
     )
 
 
