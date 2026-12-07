@@ -17,8 +17,8 @@ CVE-2023-5752
 # quando yfinance/frozendict publicar versao corrigida.
 CVE-2024-6345
 
-# bcrypt 5.0.0 — falso positivo conhecido do Trivy para o pacote instalado.
-# A aplicacao usa bcrypt==5.0.0; revisar quando bcrypt ou a base do Trivy mudar.
+# bcrypt 5.x — falso positivo conhecido do Trivy para o pacote instalado.
+# A aplicacao usa bcrypt==5.1.0; revisar quando bcrypt ou a base do Trivy mudar.
 CVE-2024-26130
 
 # zlib1g (base Debian 12 Bookworm) — correcao disponivel apenas para Debian 13 (deb13u1);
