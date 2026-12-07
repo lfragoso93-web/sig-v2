@@ -26,7 +26,7 @@ WORKDIR /app
 
 # Atualiza todos os pacotes do SO para garantir patches de seguranca
 # (inclui libzstd1 >= 1.5.7+dfsg-1+deb13u1 e shadow >= 1:4.17.4-2+deb13u1)
-ARG SECURITY_REFRESH=2026-11-30
+ARG SECURITY_REFRESH=2026-12-07
 RUN echo "security-refresh=${SECURITY_REFRESH}" \
     && apt-get update \
     && apt-get upgrade -y \
