@@ -82,6 +82,7 @@
   .settings-tab {
     min-height: 2.15rem;
     min-width: 0;
+    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -284,12 +285,13 @@
     }
 
     .settings-tabs {
+      display: flex;
       width: 100%;
     }
 
     .settings-tab {
-      flex: 1;
-      padding-inline: 0.65rem;
+      flex: 0 0 auto;
+      padding-inline: 0.75rem;
     }
 
     .settings-profile-header {

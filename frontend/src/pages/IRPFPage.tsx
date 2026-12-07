@@ -139,7 +139,7 @@ function IRPFSectionCard({
 }) {
   return (
     <section className="card settings-card">
-      <div className="settings-card-header">
+      <div className="settings-card-header flex-wrap">
         <div className="flex items-center gap-3 min-w-0">
           <span className="settings-card-icon" aria-hidden="true">
             <Icon size={15} strokeWidth={2} />
@@ -631,7 +631,7 @@ export default function IRPFPage() {
 
   return (
     <div className="page-container">
-      <div className="flex items-center justify-end gap-2 flex-wrap">
+      <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
         <div
           className="inline-flex items-center rounded-lg px-2.5 gap-2"
           style={{ height: '2.15rem', background: 'var(--color-surface-2)', border: '1px solid oklch(from var(--color-text) l c h / 0.12)' }}
@@ -681,19 +681,31 @@ export default function IRPFPage() {
         )}
       </div>
 
-      <div role="tablist" aria-label="Seções do relatório de IRPF" className="settings-tabs w-full sm:w-auto"
-        style={{ background: 'var(--color-surface)', border: '1px solid oklch(from var(--color-text) l c h / 0.08)' }}>
+      <div
+        role="tablist"
+        aria-label="Seções do relatório de IRPF"
+        className="grid grid-cols-2 gap-1.5 p-1.5 rounded-xl w-full sm:inline-flex sm:flex-wrap sm:items-center sm:w-auto"
+        style={{ background: 'var(--color-surface)', border: '1px solid oklch(from var(--color-text) l c h / 0.08)' }}
+      >
         {TABS.map(({ key, label, icon: Icon }) => {
           const isActive = activeTab === key
           return (
-            <button key={key} type="button" role="tab" aria-selected={isActive} onClick={() => setActiveTab(key)} className="settings-tab"
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveTab(key)}
+              className="min-h-[2.4rem] sm:min-h-[2.15rem] inline-flex items-center justify-start sm:justify-center gap-2 rounded-lg px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-xs text-left leading-tight transition-colors"
               style={{
                 background: isActive ? 'oklch(from var(--color-primary) l c h / 0.12)' : 'transparent',
                 color: isActive ? 'var(--color-primary)' : 'var(--color-text-muted)',
                 border: isActive ? '1px solid oklch(from var(--color-primary) l c h / 0.22)' : '1px solid transparent',
                 fontWeight: isActive ? 600 : 500,
-              }}>
-              <Icon size={13} /><span>{label}</span>
+              }}
+            >
+              <Icon size={13} className="shrink-0" />
+              <span className="truncate sm:whitespace-nowrap">{label}</span>
             </button>
           )
         })}
