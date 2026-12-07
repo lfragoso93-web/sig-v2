@@ -39,7 +39,9 @@ async def test_calc_bens_direitos_uses_canonical_cutoff_projection() -> None:
     ) as load_positions:
         bens = await calc_bens_direitos(db, portfolio_id=7, year=2024)
 
-    load_positions.assert_awaited_once_with(db, 7, date(2024, 12, 31))
+    assert load_positions.await_count == 2
+    load_positions.assert_any_await(db, 7, date(2024, 12, 31))
+    load_positions.assert_any_await(db, 7, date(2023, 12, 31))
     by_ticker = {item.ticker: item for item in bens}
     assert by_ticker["PETR4"].quantidade == 150
     assert by_ticker["PETR4"].custo_medio == 30.1
