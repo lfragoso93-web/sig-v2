@@ -19,7 +19,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.transaction import OperationType, Transaction
+from app.models.transaction import Transaction
 from app.schemas.irpf import (
     CriptoMensalResumo,
     ExteriorVendaItem,
@@ -61,11 +61,6 @@ _CENT = Decimal("0.01")
 _EXTERIOR_TYPES = frozenset({"STOCK", "ETF_INTERNACIONAL"})
 _CRIPTO_TYPE = "CRIPTO"
 _TREASURY_TYPE = "TESOURO_DIRETO"
-def _tx_group_key(tx, contract):
-    key, _ = _resolve_tx_product_key(tx, contract=contract, default_name="RENDA_FIXA")
-    return key
-
-
 _RENDA_FIXA_TYPE = "RENDA_FIXA"
 _CRYPTO_EXEMPTION_LIMIT_BRL = Decimal("35000.00")
 _EXTERIOR_ANNUAL_RATE = Decimal("0.15")
@@ -73,6 +68,11 @@ _EXEMPT_FI_PRODUCTS = frozenset(
     {"LCI", "LCA", "CRI", "CRA", "LIG", "DEBENTURE_INCENTIVADA"}
 )
 _EXEMPT_FI_PREFIXES = ("LCI", "LCA", "CRI", "CRA", "LIG")
+
+
+def _tx_group_key(tx, contract):
+    key, _ = _resolve_tx_product_key(tx, contract=contract, default_name="RENDA_FIXA")
+    return key
 
 
 def _money_dec(value: Decimal) -> Decimal:

@@ -30,6 +30,7 @@ from app.services.treasury_catalog_query_service import (
     get_persisted_treasury_commercial_names,
 )
 
+
 def _tx_group_key(tx, contract):
     key, _ = _resolve_tx_product_key(tx, contract=contract, default_name="RENDA_FIXA")
     return key
