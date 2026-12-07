@@ -70,11 +70,6 @@ _EXEMPT_FI_PRODUCTS = frozenset(
 _EXEMPT_FI_PREFIXES = ("LCI", "LCA", "CRI", "CRA", "LIG")
 
 
-def _tx_group_key(tx, contract):
-    key, _ = _resolve_tx_product_key(tx, contract=contract, default_name="RENDA_FIXA")
-    return key
-
-
 def _money_dec(value: Decimal) -> Decimal:
     return value.quantize(_CENT, rounding=ROUND_HALF_UP)
 
@@ -185,7 +180,7 @@ async def load_fixed_income_and_treasury_redemptions(
     ]
     if rf_txs:
         contracts_map = await _load_contracts_map(db, rf_txs)
-        open_lots: dict[object, list[Decimal]] = defaultdict(list)
+        open_lots: list[dict] = []
 
         for tx in rf_txs:
             contract = (
@@ -193,7 +188,9 @@ async def load_fixed_income_and_treasury_redemptions(
                 if getattr(tx, "fixed_income_contract_id", None) is not None
                 else None
             )
-            key = _tx_group_key(tx, contract)
+            key, has_explicit = _resolve_tx_product_key(
+                tx, contract=contract, default_name="RENDA_FIXA"
+            )
             qty = Decimal(str(tx.quantity or 0))
             price = Decimal(str(tx.price or 0))
             fees = Decimal(str(getattr(tx, "fees", 0) or 0))
@@ -201,22 +198,57 @@ async def load_fixed_income_and_treasury_redemptions(
             if _is_buy(tx.operation):
                 principal = qty * price + fees
                 if principal > 0:
-                    open_lots[key].append(principal)
+                    open_lots.append(
+                        {
+                            "key": key,
+                            "remaining_qty": qty if qty > 0 else Decimal(0),
+                            "remaining_principal": principal,
+                        }
+                    )
             elif _is_sell(tx.operation):
                 proceeds = qty * price - fees
-                to_consume = qty * price
                 consumed_principal = Decimal(0)
-                lots = open_lots.get(key, [])
-                remaining_to_match = to_consume
-                for idx, lot_principal in enumerate(lots):
-                    if remaining_to_match <= 0:
-                        break
-                    if lot_principal <= 0:
-                        continue
-                    take = min(lot_principal, remaining_to_match)
-                    lots[idx] = lot_principal - take
-                    consumed_principal += take
-                    remaining_to_match -= take
+
+                candidate_lots = [
+                    lot
+                    for lot in open_lots
+                    if lot["remaining_principal"] > 0 and lot["key"] == key
+                ]
+                if not candidate_lots and not has_explicit:
+                    candidate_lots = [
+                        lot
+                        for lot in open_lots
+                        if lot["remaining_principal"] > 0
+                        and lot["key"].name == key.name
+                    ]
+
+                if qty > 0 and any(lot["remaining_qty"] > 0 for lot in candidate_lots):
+                    remaining_qty_to_match = qty
+                    for lot in candidate_lots:
+                        if remaining_qty_to_match <= 0:
+                            break
+                        if lot["remaining_qty"] <= 0 or lot["remaining_principal"] <= 0:
+                            continue
+                        take_qty = min(lot["remaining_qty"], remaining_qty_to_match)
+                        unit_cost = lot["remaining_principal"] / lot["remaining_qty"]
+                        take_principal = unit_cost * take_qty
+                        lot["remaining_qty"] -= take_qty
+                        lot["remaining_principal"] = max(
+                            Decimal(0), lot["remaining_principal"] - take_principal
+                        )
+                        consumed_principal += take_principal
+                        remaining_qty_to_match -= take_qty
+                else:
+                    remaining_to_match = qty * price
+                    for lot in candidate_lots:
+                        if remaining_to_match <= 0:
+                            break
+                        if lot["remaining_principal"] <= 0:
+                            continue
+                        take = min(lot["remaining_principal"], remaining_to_match)
+                        lot["remaining_principal"] -= take
+                        consumed_principal += take
+                        remaining_to_match -= take
 
                 if not (start_date <= tx.date <= end_date):
                     continue
@@ -576,16 +608,32 @@ async def build_canonical_capital_gains(
                 lucro_bruto_brl=_money_float(d.realized_pnl_brl),
             )
         )
-    exterior_summary = ExteriorVendaResumo(
-        total_vendas_brl=_money_float(ext_sales),
-        total_custo_brl=_money_float(ext_cost),
-        resultado_liquido_brl=_money_float(ext_pnl),
-        imposto_estimado_daa=_money_float(
-            max(Decimal(0), ext_pnl) * _EXTERIOR_ANNUAL_RATE
-        ),
-        precisa_darf_mensal=False,
-        operacoes=exterior_ops,
-    )
+    if year >= 2024:
+        exterior_summary = ExteriorVendaResumo(
+            total_vendas_brl=_money_float(ext_sales),
+            total_custo_brl=_money_float(ext_cost),
+            resultado_liquido_brl=_money_float(ext_pnl),
+            imposto_estimado_daa=_money_float(
+                max(Decimal(0), ext_pnl) * _EXTERIOR_ANNUAL_RATE
+            ),
+            precisa_darf_mensal=False,
+            operacoes=exterior_ops,
+        )
+    else:
+        exterior_summary = ExteriorVendaResumo(
+            total_vendas_brl=_money_float(ext_sales),
+            total_custo_brl=_money_float(ext_cost),
+            resultado_liquido_brl=_money_float(ext_pnl),
+            imposto_estimado_daa=0.0,
+            precisa_darf_mensal=bool(exterior_ops and ext_pnl > 0),
+            regime="Regime anterior à Lei 14.754/2023 (GCAP mensal)",
+            observacao=(
+                "Para anos-base anteriores a 2024, alienações no exterior seguiam "
+                "a apuração mensal via GCAP (com isenção para vendas mensais até R$ 35.000). "
+                "A Lei 14.754/2023 (apuração anual de 15% na DAA) passou a vigorar somente a partir de 2024."
+            ),
+            operacoes=exterior_ops,
+        )
 
     # 3. Criptoativos (CRIPTO — regra mensal R$ 35.000 exchanges BR / Lei 14.754 exterior)
     cripto_by_month: dict[str, list] = defaultdict(list)

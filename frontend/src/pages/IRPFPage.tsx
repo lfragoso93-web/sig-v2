@@ -703,13 +703,21 @@ export default function IRPFPage() {
         {activeTab === 'resumo' && (
           <IRPFSectionCard icon={FileText} title={`Checklist da declaração — ano-base ${selectedYear}`} subtitle="O que fazer com cada parte da sua carteira">
             <div className="flex flex-col gap-2">
-              {unpaid.length > 0 ? (
+              {loadingCanonicalCapitalGains || loadingCanonicalAssessment ? (
+                <SkeletonCard />
+              ) : isCanonicalCapitalGainsError || isCanonicalAssessmentError ? (
+                <ErrorNotice label="Não foi possível confirmar o status de DARF mensal. Verifique a aba Renda Variável & DARF." />
+              ) : unpaid.length > 0 ? (
                 <Notice tone="warn">
                   <b>DARF pendente:</b> {unpaid.map(m => `${mesLabel(m.mes)} ${formatBRL(m.ir_a_recolher)} (venc. ${dateBR(m.vencimento_darf)})`).join(' · ')}.
                   DARF em atraso deve ser pago com multa e juros (Sicalc).
                 </Notice>
               ) : (
-                <Notice tone="ok">{darfMonths.length ? 'Todos os DARFs do ano estão marcados como pagos.' : 'Nenhum DARF de renda variável foi devido neste ano.'}</Notice>
+                <Notice tone="ok">
+                  {darfMonths.length || paymentDue > 0
+                    ? 'Todos os DARFs do ano estão marcados como pagos.'
+                    : 'Nenhum DARF de renda variável foi devido neste ano.'}
+                </Notice>
               )}
               {accumulatedTax > 0 && (
                 <Notice tone="info">Há {formatBRL(accumulatedTax)} de imposto abaixo do mínimo de R$ 10,00 acumulado para os próximos meses — não emita DARF agora.</Notice>

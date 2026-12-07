@@ -60,3 +60,130 @@ def test_darf_due_date_is_last_business_day_of_next_month() -> None:
     assert compute_darf_due_date("2024-08") == "2024-09-30"
     assert compute_darf_due_date("2024-11") == "2024-12-31"
     assert compute_darf_due_date("2025-04") == "2025-05-30"
+
+
+def test_fixed_income_partial_redemption_and_metadata_fallback() -> None:
+    import asyncio
+    from datetime import date
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from app.services.irpf_canonical_capital_gains_service import (
+        load_fixed_income_and_treasury_redemptions,
+    )
+
+    tx_buy = SimpleNamespace(
+        id=1,
+        ticker="CDB INTER",
+        asset_type="RENDA_FIXA",
+        operation="buy",
+        quantity=Decimal("2"),
+        price=Decimal("1000"),
+        fees=Decimal("0"),
+        date=date(2024, 1, 10),
+        notes="CDI 110% VENCIMENTO 2027-01-10",
+        fixed_income_contract_id=None,
+    )
+    tx_sell = SimpleNamespace(
+        id=2,
+        ticker="CDB INTER",
+        asset_type="RENDA_FIXA",
+        operation="sell",
+        quantity=Decimal("1"),
+        price=Decimal("1100"),
+        fees=Decimal("0"),
+        date=date(2024, 6, 15),
+        notes=None,  # sem metadados estruturados — deve casar pelo nome
+        fixed_income_contract_id=None,
+    )
+
+    db = AsyncMock()
+    tx_result = MagicMock()
+    tx_result.scalars.return_value.all.return_value = [tx_buy, tx_sell]
+    db.execute.return_value = tx_result
+
+    with (
+        patch(
+            "app.services.irpf_canonical_capital_gains_service.load_realized_disposals",
+            new=AsyncMock(return_value=()),
+        ),
+        patch(
+            "app.services.irpf_canonical_capital_gains_service._load_contracts_map",
+            new=AsyncMock(return_value={}),
+        ),
+    ):
+        isenta, exclusiva = asyncio.run(
+            load_fixed_income_and_treasury_redemptions(db, portfolio_id=1, year=2024)
+        )
+
+    assert isenta == []
+    assert len(exclusiva) == 1
+    assert exclusiva[0].custo_principal_brl == 1000.0
+    assert exclusiva[0].rendimento_brl == 100.0
+    assert exclusiva[0].precisa_darf is False
+    assert exclusiva[0].codigo_ficha_irpf == "06"
+
+
+def test_foreign_disposal_regime_gated_by_year() -> None:
+    import asyncio
+    from datetime import date
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from app.services.irpf_canonical_capital_gains_service import (
+        build_canonical_capital_gains,
+    )
+    from app.services.position_timeline_projection import CanonicalRealizedDisposal
+
+    disposal_2023 = CanonicalRealizedDisposal(
+        transaction_id=10,
+        ticker="AAPL",
+        asset_type="STOCK",
+        disposal_date=date(2023, 5, 10),
+        quantity_requested=Decimal("10"),
+        quantity_disposed=Decimal("10"),
+        unit_proceeds_brl=Decimal("500"),
+        gross_proceeds_brl=Decimal("5000"),
+        cost_basis_brl=Decimal("4000"),
+        fees_brl=Decimal("0"),
+        realized_pnl_brl=Decimal("1000"),
+        currency="USD",
+        gross_proceeds_original_currency=Decimal("1000"),
+        applied_event_ids=(),
+    )
+
+    empty_assessment = SimpleNamespace(
+        portfolio_id=1,
+        year=2023,
+        swing=SimpleNamespace(monthly=(), closing_loss_carryforward_by_group={}),
+        common_withholding_monthly=(),
+        day_trade_monthly=(),
+        day_trade_withholding_monthly=(),
+        minimum_payment_monthly=(),
+        total_tax_due_brl=Decimal("0.00"),
+        total_net_tax_due_brl=Decimal("0.00"),
+        total_payment_due_brl=Decimal("0.00"),
+        closing_accumulated_tax_brl=Decimal("0.00"),
+        closing_common_withholding_balance_brl=Decimal("0.00"),
+        closing_day_trade_withholding_balance_brl=Decimal("0.00"),
+        closing_day_trade_loss_carryforward_brl=Decimal("0.00"),
+    )
+
+    db = AsyncMock()
+    tx_result = MagicMock()
+    tx_result.scalars.return_value.all.return_value = []
+    db.execute.return_value = tx_result
+
+    with patch(
+        "app.services.irpf_canonical_capital_gains_service.load_realized_disposals",
+        new=AsyncMock(return_value=(disposal_2023,)),
+    ):
+        bundle = asyncio.run(
+            build_canonical_capital_gains(
+                db, 1, 2023, integrated_assessment=empty_assessment
+            )
+        )
+
+    assert bundle.exterior.imposto_estimado_daa == 0.0
+    assert bundle.exterior.precisa_darf_mensal is True
+    assert "anterior à Lei 14.754/2023" in bundle.exterior.regime
