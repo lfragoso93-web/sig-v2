@@ -133,13 +133,16 @@ jobs:
               .addRaw(`\nChecked at \`${nowIso}\` (attempts: ${attempt}).\n`)
               .write();
 
-            const openIssues = await github.rest.issues.listForRepo({
+            const openIssues = await github.paginate(github.rest.issues.listForRepo, {
               owner: context.repo.owner,
               repo: context.repo.repo,
               state: 'open',
-              per_page: 50,
+              labels: 'bug',
+              per_page: 100,
             });
-            const existingIncident = openIssues.data.find((issue) => issue.title === issueTitle);
+            const existingIncident = openIssues.find(
+              (issue) => !issue.pull_request && issue.title === issueTitle
+            );
 
             if (!result.passed) {
               const body = [
