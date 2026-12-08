@@ -1,8 +1,9 @@
+import asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
 from app.models.user import User, UserRole
 from app.schemas.user import UserUpdate, UserCreate, UserAdminUpdate
-from app.core.security import hash_password_async
+from app.core.security import hash_password
 
 
 async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
@@ -39,7 +40,7 @@ async def create_user(
     user = User(
         name=data.name,
         email=data.email,
-        hashed_password=await hash_password_async(data.password),
+        hashed_password=await asyncio.to_thread(hash_password, data.password),
         role=role,
         is_active=True,
     )
