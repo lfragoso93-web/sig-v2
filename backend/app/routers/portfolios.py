@@ -43,6 +43,16 @@ from app.schemas.portfolio_positions import PositionGroupResponse
 from app.schemas.portfolio_summary import PortfolioSummaryResponse
 from app.services import csv_import_service
 from app.services.canonical_positions_service import export_canonical_positions_csv
+from app.services.portfolio_access_service import (
+    DELETE_PORTFOLIO,
+    EXPORT_PORTFOLIO_CSV,
+    IMPORT_PORTFOLIO_CSV,
+    READ_PORTFOLIO,
+    READ_PORTFOLIO_ANALYSIS,
+    WRITE_PORTFOLIO,
+    authorize_portfolio_access,
+    build_user_portfolio_access,
+)
 from app.services.portfolio_positions_access_service import (
     READ_PORTFOLIO_POSITIONS,
     get_authorized_canonical_positions,
@@ -61,7 +71,6 @@ from app.services.portfolio_intraday_reconciliation_service import (
 from app.services.portfolio_service import (
     create_portfolio,
     get_asset_distribution,
-    get_portfolio,
     invalidate_portfolio_cache,
     list_portfolios,
     update_portfolio,
@@ -75,13 +84,25 @@ router = APIRouter(tags=["portfolios"])
 
 
 def _positions_access_context(portfolio_id: int, user: User) -> PortfolioAccessContext:
-    if portfolio_id <= 0:
-        raise HTTPException(status_code=404, detail="Carteira nao encontrada ou sem permissao")
-    return PortfolioAccessContext.for_user(
-        user_id=user.id,
+    return build_user_portfolio_access(
         portfolio_id=portfolio_id,
-        permissions=frozenset({READ_PORTFOLIO_POSITIONS}),
+        user_id=user.id,
+        permission=READ_PORTFOLIO_POSITIONS,
     )
+
+
+async def _authorize_portfolio(
+    db: AsyncSession,
+    portfolio_id: int,
+    user: User,
+    permission: str,
+):
+    access = build_user_portfolio_access(
+        portfolio_id=portfolio_id,
+        user_id=user.id,
+        permission=permission,
+    )
+    return await authorize_portfolio_access(db, access, required_permission=permission)
 
 
 _CSV_MESSAGE_EXACT = {
@@ -174,7 +195,7 @@ async def get_user_portfolio(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return await get_portfolio(db, portfolio_id, current_user.id)
+    return await _authorize_portfolio(db, portfolio_id, current_user, READ_PORTFOLIO)
 
 
 @router.patch("/{portfolio_id}", response_model=PortfolioResponse)
@@ -184,6 +205,7 @@ async def update_user_portfolio(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await _authorize_portfolio(db, portfolio_id, current_user, WRITE_PORTFOLIO)
     return await update_portfolio(db, portfolio_id, current_user.id, data)
 
 
@@ -193,6 +215,7 @@ async def delete_user_portfolio(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await _authorize_portfolio(db, portfolio_id, current_user, DELETE_PORTFOLIO)
     await delete_portfolio_safely(db, portfolio_id, current_user.id)
 
 
@@ -236,6 +259,7 @@ async def get_asset_portfolio_insights(
     clean_ticker = ticker.strip().upper()
     if not _SAFE_TICKER_RE.fullmatch(clean_ticker):
         raise HTTPException(status_code=400, detail="Ticker invalido")
+    await _authorize_portfolio(db, portfolio_id, current_user, READ_PORTFOLIO_ANALYSIS)
     from app.services.asset_portfolio_insight_service import (
         asset_portfolio_insight_service,
     )
@@ -255,6 +279,7 @@ async def get_portfolio_analysis(
     current_user: User = Depends(get_current_user),
 ):
     """Retorna análise determinística por classe de ativos e diagnósticos de rebalanceamento."""
+    await _authorize_portfolio(db, portfolio_id, current_user, READ_PORTFOLIO_ANALYSIS)
     from app.services.portfolio_analysis_service import PortfolioAnalysisService
 
     service = PortfolioAnalysisService(db)
@@ -277,6 +302,7 @@ async def get_portfolio_ai_analysis(
     current_user: User = Depends(get_current_user),
 ):
     """Retorna síntese explicativa em linguagem natural gerada por IA com base nas métricas determinísticas."""
+    await _authorize_portfolio(db, portfolio_id, current_user, READ_PORTFOLIO_ANALYSIS)
     from app.services.portfolio_ai_analysis_service import PortfolioAiAnalysisService
 
     service = PortfolioAiAnalysisService(db)
@@ -300,6 +326,7 @@ async def simulate_portfolio_contribution(
     current_user: User = Depends(get_current_user),
 ):
     """Simula a distribuição ótima de um novo aporte para acelerar o rebalanceamento da carteira."""
+    await _authorize_portfolio(db, portfolio_id, current_user, READ_PORTFOLIO_ANALYSIS)
     from app.services.portfolio_ai_analysis_service import PortfolioAiAnalysisService
 
     service = PortfolioAiAnalysisService(db)
@@ -323,6 +350,7 @@ async def ask_portfolio_ai(
     current_user: User = Depends(get_current_user),
 ):
     """Responde perguntas sobre diversificação, riscos e rebalanceamento ancoradas nos dados consolidados."""
+    await _authorize_portfolio(db, portfolio_id, current_user, READ_PORTFOLIO_ANALYSIS)
     from app.services.portfolio_ai_analysis_service import PortfolioAiAnalysisService
 
     service = PortfolioAiAnalysisService(db)
@@ -346,6 +374,7 @@ async def get_portfolio_class_ai_analysis(
     current_user: User = Depends(get_current_user),
 ):
     """Analisa uma classe específica da carteira ativa com cotações reais, fundamentos e cobertura de relatórios."""
+    await _authorize_portfolio(db, portfolio_id, current_user, READ_PORTFOLIO_ANALYSIS)
     from app.services.portfolio_ai_analysis_service import PortfolioAiAnalysisService
 
     service = PortfolioAiAnalysisService(db)
@@ -369,6 +398,7 @@ async def get_portfolio_asset_ai_analysis(
     current_user: User = Depends(get_current_user),
 ):
     """Analisa um ativo em custódia confrontando posição, histórico, fundamentos e relatórios gerenciais."""
+    await _authorize_portfolio(db, portfolio_id, current_user, READ_PORTFOLIO_ANALYSIS)
     from app.services.portfolio_ai_analysis_service import PortfolioAiAnalysisService
 
     service = PortfolioAiAnalysisService(db)
@@ -384,6 +414,7 @@ async def asset_distribution(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await _authorize_portfolio(db, portfolio_id, current_user, READ_PORTFOLIO_POSITIONS)
     return await get_asset_distribution(db, portfolio_id, current_user.id)
 
 
@@ -396,6 +427,7 @@ async def intraday_reconciliation(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await _authorize_portfolio(db, portfolio_id, current_user, READ_PORTFOLIO_POSITIONS)
     return await get_intraday_reconciliation(db, portfolio_id, current_user.id)
 
 
@@ -408,12 +440,10 @@ async def get_portfolio_targets_with_current(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if portfolio_id <= 0:
-        raise HTTPException(status_code=404, detail="Carteira nao encontrada ou sem permissao")
-    access = PortfolioAccessContext.for_user(
-        user_id=current_user.id,
+    access = build_user_portfolio_access(
         portfolio_id=portfolio_id,
-        permissions=frozenset({READ_PORTFOLIO_CLASS_TARGETS}),
+        user_id=current_user.id,
+        permission=READ_PORTFOLIO_CLASS_TARGETS,
     )
     return await get_authorized_class_targets_with_current(db, access)
 
@@ -429,7 +459,7 @@ async def import_portfolio_csv(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    await get_portfolio(db, portfolio_id, current_user.id)
+    await _authorize_portfolio(db, portfolio_id, current_user, IMPORT_PORTFOLIO_CSV)
     result = await csv_import_service.import_transactions_csv(
         db=db,
         portfolio_id=portfolio_id,
@@ -457,7 +487,7 @@ async def export_portfolio_csv(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    await get_portfolio(db, portfolio_id, current_user.id)
+    await _authorize_portfolio(db, portfolio_id, current_user, EXPORT_PORTFOLIO_CSV)
     csv_content = await csv_import_service.export_transactions_csv(db, portfolio_id)
     return Response(
         content=csv_content,

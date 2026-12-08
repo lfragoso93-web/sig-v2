@@ -11,12 +11,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.access_context import PortfolioAccessContext, PortfolioAccessDenied
 from app.core.database import AsyncSessionLocal, get_db
 from app.core.deps import get_current_user
-from app.models.portfolio import Portfolio
 from app.models.transaction import OperationType, Transaction
 from app.models.user import User
 from app.repositories.portfolio_access_repository import (
     get_accessible_portfolio,
     get_accessible_transaction,
+)
+from app.services.portfolio_access_service import (
+    READ_PORTFOLIO_TRANSACTIONS,
+    authorize_portfolio_access,
+    build_user_portfolio_access,
 )
 from app.core.asset_types import normalize_b3_equity_ticker
 from app.schemas.transaction import (
@@ -92,17 +96,21 @@ def _to_operation(value: str) -> OperationType:
         )
 
 
-async def _get_portfolio(portfolio_id: int, user: User, db: AsyncSession) -> Portfolio:
-    result = await db.execute(
-        select(Portfolio).where(
-            Portfolio.id == portfolio_id,
-            Portfolio.user_id == user.id,
-        )
+async def _authorize_transaction_read(
+    portfolio_id: int,
+    user: User,
+    db: AsyncSession,
+) -> None:
+    access = build_user_portfolio_access(
+        portfolio_id=portfolio_id,
+        user_id=user.id,
+        permission=READ_PORTFOLIO_TRANSACTIONS,
     )
-    p = result.scalar_one_or_none()
-    if not p:
-        raise HTTPException(status_code=404, detail="Carteira nao encontrada.")
-    return p
+    await authorize_portfolio_access(
+        db,
+        access,
+        required_permission=READ_PORTFOLIO_TRANSACTIONS,
+    )
 
 
 def _transaction_write_access(
@@ -196,7 +204,7 @@ async def list_transactions(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    await _get_portfolio(portfolio_id, current_user, db)
+    await _authorize_transaction_read(portfolio_id, current_user, db)
 
     if operation and operation.lower() not in {"buy", "sell"}:
         raise HTTPException(
@@ -227,7 +235,7 @@ async def list_transaction_classes(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    await _get_portfolio(portfolio_id, current_user, db)
+    await _authorize_transaction_read(portfolio_id, current_user, db)
     return await list_portfolio_transaction_classes(db, portfolio_id)
 
 
@@ -446,17 +454,11 @@ async def create_transaction(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    await _get_portfolio(portfolio_id, current_user, db)
-
     try:
         tx = await create_transaction_record(
             db,
             portfolio_id=portfolio_id,
-            access=PortfolioAccessContext.for_user(
-                user_id=current_user.id,
-                portfolio_id=portfolio_id,
-                permissions=frozenset({WRITE_PORTFOLIO_TRANSACTIONS}),
-            ),
+            access=_transaction_write_access(portfolio_id, current_user),
             payload=payload,
         )
     except PortfolioAccessDenied as exc:

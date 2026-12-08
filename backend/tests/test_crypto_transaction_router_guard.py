@@ -240,7 +240,6 @@ async def test_rejected_crypto_is_exposed_as_unprocessable_entity(
 @pytest.mark.asyncio
 async def test_rejected_create_does_not_add_or_commit(monkeypatch) -> None:
     db = _WriteSpySession()
-    monkeypatch.setattr(transactions, "_get_portfolio", _allow_portfolio)
 
     async def _reject_write(*_args, **_kwargs):
         raise TransactionWriteError("CRIPTO APT nÃ£o elegÃ­vel para transaÃ§Ãµes")
@@ -264,7 +263,6 @@ async def test_rejected_create_does_not_add_or_commit(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_fixed_income_buy_persists_only_transaction(monkeypatch) -> None:
     db = _WriteSpySession(execute_value=None)
-    monkeypatch.setattr(transactions, "_get_portfolio", _allow_portfolio)
     monkeypatch.setattr(
         transaction_write_service, "get_accessible_portfolio", _allow_portfolio
     )
@@ -304,7 +302,6 @@ async def test_synthetic_fixed_income_rows_use_transactions_as_source_of_truth(
     row = _synthetic_transaction(asset_type)
     db = _WriteSpySession(execute_value=None)
     background_tasks = BackgroundTasks()
-    monkeypatch.setattr(transactions, "_get_portfolio", _allow_portfolio)
     monkeypatch.setattr(
         transaction_write_service, "get_accessible_portfolio", _allow_portfolio
     )

@@ -1,6 +1,6 @@
 # Provedores e fontes de dados
 
-> Última atualização: 11/10/2026
+> Última atualização: 08/12/2026
 
 Este documento descreve a política de uso de fontes externas sem transformar provedores em dependência direta das telas.
 
@@ -156,6 +156,15 @@ Título de Tesouro           → slug canônico dedicado
 ```
 
 O ticker original da transação deve ser preservado.
+
+---
+
+## Resiliência HTTP compartilhada
+
+O módulo `app.integrations.http_resilience` padroniza a camada de chamadas externas assíncronas (`resilient_get` / `request_with_resilience`) nos adaptadores BCB, PTAX estrita, Finnhub, Alpha Vantage, Tiingo, CoinGecko, Tesouro Nacional e Calendário B3:
+
+- **Retries com backoff exponencial** apenas para erros transitórios (`429`, `500`, `502`, `503`, `504`, `TimeoutException`, `ConnectError`, `RemoteProtocolError`), respeitando `Retry-After` limitado ao teto de backoff; respostas `4xx` definitivas (`400`, `401`, `403`, `404`, `422`) falham fechadas sem retry.
+- **Circuit breaker leve por provedor** (`ProviderCircuitBreaker`): abre por cooldown temporário após falhas transitórias consecutivas e lança `ProviderCircuitOpenError` (subclasse de `httpx.TransportError`) para impedir cascatas, com sonda *half-open* automática após o cooldown.
 
 ---
 

@@ -142,9 +142,9 @@ async def test_router_refreshes_caches_after_real_import():
     }
 
     with patch(
-        "app.routers.portfolios.get_portfolio",
+        "app.routers.portfolios.authorize_portfolio_access",
         new_callable=AsyncMock,
-    ) as get_portfolio, patch(
+    ) as authorize_access, patch(
         "app.routers.portfolios.csv_import_service.import_transactions_csv",
         new_callable=AsyncMock,
         return_value=service_result,
@@ -164,7 +164,10 @@ async def test_router_refreshes_caches_after_real_import():
             current_user=current_user,
         )
 
-    get_portfolio.assert_awaited_once_with(db, 5, 11)
+    authorize_access.assert_awaited_once()
+    access = authorize_access.await_args.args[1]
+    assert access.portfolio_id == 5
+    assert access.user_id == 11
     invalidate.assert_awaited_once_with(5)
     invalidate_rentabilidade.assert_awaited_once_with(5)
     assert len(background_tasks.tasks) == 1
@@ -194,9 +197,9 @@ async def test_router_skips_refresh_and_rebuild_when_import_only_skips_rows():
     }
 
     with patch(
-        "app.routers.portfolios.get_portfolio",
+        "app.routers.portfolios.authorize_portfolio_access",
         new_callable=AsyncMock,
-    ) as get_portfolio, patch(
+    ) as authorize_access, patch(
         "app.routers.portfolios.csv_import_service.import_transactions_csv",
         new_callable=AsyncMock,
         return_value=service_result,
@@ -216,7 +219,10 @@ async def test_router_skips_refresh_and_rebuild_when_import_only_skips_rows():
             current_user=current_user,
         )
 
-    get_portfolio.assert_awaited_once_with(db, 5, 11)
+    authorize_access.assert_awaited_once()
+    access = authorize_access.await_args.args[1]
+    assert access.portfolio_id == 5
+    assert access.user_id == 11
     invalidate.assert_not_awaited()
     invalidate_rentabilidade.assert_not_awaited()
     assert background_tasks.tasks == []
@@ -239,7 +245,7 @@ async def test_router_skips_refresh_and_rebuild_when_import_failed():
     }
 
     with patch(
-        "app.routers.portfolios.get_portfolio",
+        "app.routers.portfolios.authorize_portfolio_access",
         new_callable=AsyncMock,
     ), patch(
         "app.routers.portfolios.csv_import_service.import_transactions_csv",
@@ -273,9 +279,9 @@ async def test_export_router_checks_portfolio_access_and_returns_download():
     db = AsyncMock(spec=AsyncSession)
     user = SimpleNamespace(id=11)
     with patch(
-        "app.routers.portfolios.get_portfolio",
+        "app.routers.portfolios.authorize_portfolio_access",
         new_callable=AsyncMock,
-    ) as get_portfolio, patch(
+    ) as authorize_access, patch(
         "app.routers.portfolios.csv_import_service.export_transactions_csv",
         new_callable=AsyncMock,
         return_value="ticker,asset_type\nCDB A,RENDA_FIXA\n",
@@ -286,7 +292,10 @@ async def test_export_router_checks_portfolio_access_and_returns_download():
             current_user=user,
         )
 
-    get_portfolio.assert_awaited_once_with(db, 5, 11)
+    authorize_access.assert_awaited_once()
+    access = authorize_access.await_args.args[1]
+    assert access.portfolio_id == 5
+    assert access.user_id == 11
     export_csv.assert_awaited_once_with(db, 5)
     assert response.media_type.startswith("text/csv")
     assert response.body == b"ticker,asset_type\nCDB A,RENDA_FIXA\n"

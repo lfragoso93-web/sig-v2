@@ -18,6 +18,8 @@ from typing import Any, Optional
 
 import httpx
 
+from app.integrations.http_resilience import resilient_get
+
 from app.core.provider_registry import ProviderId, get_runtime_provider_key
 from app.core.log_safety import sanitize_log_value
 
@@ -57,7 +59,9 @@ async def fetch_finnhub_quote(ticker: str) -> Optional[float]:
 
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(url, headers=headers, params=params)
+            resp = await resilient_get(
+                client, url, provider="finnhub", headers=headers, params=params
+            )
             if resp.status_code == 429:
                 logger.warning("[finnhub] Limite de requisicoes atingido (HTTP 429)")
                 return None
@@ -98,7 +102,9 @@ async def fetch_finnhub_profile(ticker: str) -> Optional[dict[str, Any]]:
 
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(url, headers=headers, params=params)
+            resp = await resilient_get(
+                client, url, provider="finnhub", headers=headers, params=params
+            )
             if resp.status_code != 200:
                 return None
             data = resp.json()
@@ -142,7 +148,9 @@ async def fetch_finnhub_metrics(ticker: str) -> Optional[dict[str, Any]]:
 
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(url, headers=headers, params=params)
+            resp = await resilient_get(
+                client, url, provider="finnhub", headers=headers, params=params
+            )
             if resp.status_code != 200:
                 return None
             data = resp.json()
@@ -193,7 +201,9 @@ async def fetch_finnhub_recommendations(ticker: str) -> Optional[dict[str, Any]]
 
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(url, headers=headers, params=params)
+            resp = await resilient_get(
+                client, url, provider="finnhub", headers=headers, params=params
+            )
             if resp.status_code != 200:
                 return None
             data = resp.json()
