@@ -62,10 +62,24 @@ The running environment may be certified for an exact SHA and dataset. A new
 commit does not authorize rebuilding that runtime under a different identity.
 Before deployment or readiness changes, route to the `sgi-certification` skill.
 
-Windows with `stable-15jun` is the development and validation environment;
-OCI runs production from `main` through the GitHub Actions release flow. Do not
-develop on the OCI host or perform normal releases by SSH. Never use volume
-deletion or broad cleanup as a development shortcut.
+Windows with `stable-15jun` is the local development environment; OCI Staging
+(`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`) runs
+`stable-15jun` with an isolated replica of the production database via
+`Deploy to OCI Staging`; and OCI Production (`sgi-prod-a1-01`,
+`https://sgi.lfconsultoria.dpdns.org`) runs `main` via
+`Deploy to OCI Production`.
+
+Mandatory Staging-First Promotion Rule:
+- Develop and run local checks on `stable-15jun`.
+- Push to `stable-15jun` and validate the change in OCI Staging
+  (`SIG v2 CI/CD` + `Deploy to OCI Staging` + live verification at
+  `https://sgi-staging.lfconsultoria.dpdns.org`) BEFORE opening or merging a
+  Pull Request to `main`.
+- Only after Staging validation passes, promote `stable-15jun` to `main` via
+  Pull Request so GitHub Actions deploys and certifies OCI Production.
+- Never develop directly on `main`, never develop on the OCI production host,
+  and never perform normal production releases manually by SSH. Never use
+  volume deletion or broad cleanup as a development shortcut.
 
 For every validation that needs the application runtime, use the local Docker
 development stack and localhost. First confirm the Docker Linux engine is

@@ -4,9 +4,10 @@
 
 ## Ambientes e releases
 
-- Desenvolvimento e validação local: Windows, branch `stable-15jun`.
-- Produção: OCI, branch `main`.
-- Alterações passam por validação local e Pull Request para `main`. O merge com CI aprovado dispara o deploy automático, com backup pré-deploy e verificação de identidade, smoke e `/ready`.
+- Desenvolvimento local: Windows, branch `stable-15jun`.
+- Staging (validação obrigatória pré-produção): OCI (`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`), branch `stable-15jun`, atualizado automaticamente via `Deploy to OCI Staging` após CI aprovado.
+- Produção: OCI (`sgi-prod-a1-01`, `https://sgi.lfconsultoria.dpdns.org`), branch `main`.
+- **Regra de promoção:** todo desenvolvimento é feito e validado primeiro em `stable-15jun` (local + OCI Staging). Somente após validado em Staging a mudança segue para produção via Pull Request para `main`, cujo merge com CI aprovado dispara o deploy automático, backup pré-deploy e verificação de identidade, smoke e `/ready`.
 - O SHA implantado mais recentemente confirmado nesta revisão é `5c6e6949` (PR #571, sucedendo `b49fb7b2` / `5709af4d` das Fases 1–3). Cada novo SHA exige a certificação correspondente; `/ready` permanece fail-closed.
 - A branch desta atividade parte de `stable-15jun` e incorpora `origin/main` antes da validação; os ponteiros remotos não são reescritos.
 
