@@ -3,8 +3,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.auth import get_current_user
-from app.core.limiter import get_client_ip
-from app.core.security import hash_password, verify_password
+from app.core.limiter import get_client_ip, limiter
+from app.core.security import hash_password_async, verify_password_async
 from app.core.token_blacklist import revoke_user_sessions
 from app.models.user import User
 from app.schemas.user import UserPasswordUpdate, UserResponse, UserUpdate
@@ -36,19 +36,20 @@ async def update_me(
 
 
 @router.patch("/me/password", response_model=MessageResponse)
+@limiter.limit("5/minute")
 async def change_my_password(
     request: Request,
     data: UserPasswordUpdate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not verify_password(data.current_password, current_user.hashed_password):
+    if not await verify_password_async(data.current_password, current_user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Senha atual invalida",
         )
 
-    current_user.hashed_password = hash_password(data.new_password)
+    current_user.hashed_password = await hash_password_async(data.new_password)
     try:
         ip_address = get_client_ip(request)
     except Exception:

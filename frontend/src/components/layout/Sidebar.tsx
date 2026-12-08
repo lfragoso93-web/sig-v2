@@ -24,10 +24,10 @@ const NAV_ITEMS = [
 
 export default function Sidebar() {
   const { data: portfolios = [], refetch } = usePortfolios()
-  const {
-    selectedPortfolioId, setSelectedPortfolio,
-    sidebarOpen, closeSidebar,
-  } = useAppStore()
+  const selectedPortfolioId = useAppStore((s) => s.selectedPortfolioId)
+  const setSelectedPortfolio = useAppStore((s) => s.setSelectedPortfolio)
+  const sidebarOpen = useAppStore((s) => s.sidebarOpen)
+  const closeSidebar = useAppStore((s) => s.closeSidebar)
   const createPortfolio = useCreatePortfolio()
   const navigate  = useNavigate()
   const location  = useLocation()

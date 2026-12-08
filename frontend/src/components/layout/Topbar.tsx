@@ -1,6 +1,7 @@
 import { Sun, Moon, Menu, Plus, Briefcase, ChevronDown, CheckCircle2, Trash2, Pencil } from 'lucide-react'
 import { useState, useRef, useEffect } from 'react'
 import { useAppStore } from '@/store/appStore'
+import { useTheme } from '@/contexts/ThemeContext'
 import UserMenu from './UserMenu'
 import { Portfolio, useDeletePortfolio, usePortfolios } from '@/hooks/usePortfolios'
 import LogoSGI from '@/components/ui/LogoSGI'
@@ -9,7 +10,9 @@ import EditPortfolioModal from '@/components/modals/EditPortfolioModal'
 
 function PortfolioSelector() {
   const { data: portfolios = [], isLoading } = usePortfolios()
-  const { selectedPortfolioId, setSelectedPortfolio, clearSelectedPortfolio } = useAppStore()
+  const selectedPortfolioId = useAppStore((s) => s.selectedPortfolioId)
+  const setSelectedPortfolio = useAppStore((s) => s.setSelectedPortfolio)
+  const clearSelectedPortfolio = useAppStore((s) => s.clearSelectedPortfolio)
   const deletePortfolio = useDeletePortfolio()
   const [open, setOpen] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
@@ -297,7 +300,9 @@ function PortfolioSelector() {
 }
 
 export default function Topbar() {
-  const { theme, setTheme, toggleSidebar, openTransactionModal } = useAppStore()
+  const { theme, setTheme } = useTheme()
+  const toggleSidebar = useAppStore((s) => s.toggleSidebar)
+  const openTransactionModal = useAppStore((s) => s.openTransactionModal)
 
   return (
     <header

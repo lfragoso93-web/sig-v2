@@ -181,7 +181,8 @@ async def refresh(
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(data: RefreshRequest):
+@limiter.limit("30/minute")
+async def logout(request: Request, data: RefreshRequest):
     """Revoga o refresh token enviado."""
     payload = decode_token(data.refresh_token)
     if payload and payload.get("type") == "refresh":
@@ -227,7 +228,9 @@ async def mfa_setup(
 
 
 @router.post("/mfa/enable", response_model=MessageResponse)
+@limiter.limit("10/minute")
 async def mfa_enable(
+    request: Request,
     data: MfaEnableRequest,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -241,7 +244,9 @@ async def mfa_enable(
 
 
 @router.post("/mfa/disable", response_model=MessageResponse)
+@limiter.limit("10/minute")
 async def mfa_disable(
+    request: Request,
     data: MfaDisableRequest,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),

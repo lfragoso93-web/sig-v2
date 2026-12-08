@@ -18,8 +18,8 @@ from app.core.security import (
     create_access_token,
     create_refresh_token,
     decode_token,
-    hash_password,
-    verify_password,
+    hash_password_async,
+    verify_password_async,
 )
 from app.core.token_blacklist import (
     blacklist_token,
@@ -94,7 +94,7 @@ async def login(db: AsyncSession, data: LoginRequest) -> TokenResponse:
         raise _INVALID_CREDENTIALS
 
     try:
-        senha_ok = verify_password(data.password, user.hashed_password)
+        senha_ok = await verify_password_async(data.password, user.hashed_password)
     except Exception as exc:
         await register_failed_attempt(email_clean)
         logger.error(
@@ -332,7 +332,7 @@ async def handle_google_callback(
         # Cria nova conta somente apos confirmar o e-mail pelo Google.
         name = user_info.get("name") or email.split("@")[0]
         picture = user_info.get("picture")
-        random_pwd = hash_password(secrets.token_urlsafe(32))
+        random_pwd = await hash_password_async(secrets.token_urlsafe(32))
         user = User(
             name=name,
             email=email,
@@ -516,10 +516,11 @@ async def reset_password(
             detail=str(exc),
         ) from exc
 
+    new_hashed_password = await hash_password_async(new_password)
     await db.execute(
         update(User)
         .where(User.id == user.id)
-        .values(hashed_password=hash_password(new_password))
+        .values(hashed_password=new_hashed_password)
     )
     await db.flush()
 

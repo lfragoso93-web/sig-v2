@@ -6,9 +6,10 @@ import BottomNav from './BottomNav'
 const openTransactionModal = vi.fn()
 
 vi.mock('@/store/appStore', () => ({
-  useAppStore: () => ({
-    openTransactionModal,
-  }),
+  useAppStore: (selector?: (state: { openTransactionModal: typeof openTransactionModal }) => unknown) => {
+    const state = { openTransactionModal }
+    return selector ? selector(state) : state
+  },
 }))
 
 describe('BottomNav mobile navigation (#351)', () => {

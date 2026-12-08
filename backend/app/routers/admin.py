@@ -50,6 +50,7 @@ from app.schemas.audit_log import (
 from app.services.audit_log_service import AuditLogService
 from datetime import datetime
 from uuid import uuid4
+import asyncio
 import logging
 import traceback
 import os
@@ -260,7 +261,7 @@ async def admin_reset_password(
     user = await get_user_by_id(db, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
-    user.hashed_password = hash_password(data.new_password)
+    user.hashed_password = await asyncio.to_thread(hash_password, data.new_password)
     await db.commit()
     await db.refresh(user)
     try:
@@ -630,7 +631,9 @@ async def admin_restore_database(
 
     Restrito a SuperAdmins.
     """
-    if not verify_password(data.current_password, current_user.hashed_password):
+    if not await asyncio.to_thread(
+        verify_password, data.current_password, current_user.hashed_password
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Credenciais inválidas",

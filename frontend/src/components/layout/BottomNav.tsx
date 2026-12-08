@@ -23,7 +23,7 @@ const RIGHT_NAV_ITEMS = [
 export const BOTTOM_NAV_ITEMS = [...LEFT_NAV_ITEMS, ...RIGHT_NAV_ITEMS]
 
 export default function BottomNav() {
-  const { openTransactionModal } = useAppStore()
+  const openTransactionModal = useAppStore((s) => s.openTransactionModal)
 
   return (
     <nav

@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 import time
 from typing import Optional
@@ -59,6 +60,16 @@ def verify_password(plain: str, hashed: str) -> bool:
         pass
 
     return False
+
+
+async def hash_password_async(password: str) -> str:
+    """Executa bcrypt.hashpw fora do event loop (evita travar workers ASGI)."""
+    return await asyncio.to_thread(hash_password, password)
+
+
+async def verify_password_async(plain: str, hashed: str) -> bool:
+    """Executa bcrypt.checkpw fora do event loop (evita travar workers ASGI)."""
+    return await asyncio.to_thread(verify_password, plain, hashed)
 
 
 def create_access_token(

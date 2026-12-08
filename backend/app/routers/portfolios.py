@@ -8,6 +8,7 @@ from fastapi import (
     File,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
     status,
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.access_context import PortfolioAccessContext
 from app.core.deps import get_current_user
+from app.core.limiter import limiter
 from app.models.user import User
 from app.schemas.asset_portfolio_insight import AssetPortfolioInsightResponse
 from app.schemas.portfolio import (
@@ -267,7 +269,9 @@ async def get_portfolio_analysis(
     response_model=PortfolioAiAnalysisResponse,
     summary="Camada de IA para análise explicável de carteiras e ativos (Issue #361)",
 )
+@limiter.limit("20/minute")
 async def get_portfolio_ai_analysis(
+    request: Request,
     portfolio_id: int,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -287,7 +291,9 @@ async def get_portfolio_ai_analysis(
     response_model=ContributionSimulationResponse,
     summary="Simulação inteligente de aporte e impacto no rebalanceamento (Issue #361)",
 )
+@limiter.limit("20/minute")
 async def simulate_portfolio_contribution(
+    request: Request,
     portfolio_id: int,
     payload: ContributionSimulationRequest,
     db: AsyncSession = Depends(get_db),
@@ -308,7 +314,9 @@ async def simulate_portfolio_contribution(
     response_model=AiQuestionResponse,
     summary="Q&A explicável ancorado estritamente nas métricas determinísticas (Issue #361)",
 )
+@limiter.limit("20/minute")
 async def ask_portfolio_ai(
+    request: Request,
     portfolio_id: int,
     payload: AiQuestionRequest,
     db: AsyncSession = Depends(get_db),
@@ -329,7 +337,9 @@ async def ask_portfolio_ai(
     response_model=PortfolioClassAiAnalysisResponse,
     summary="Análise de IA detalhada por classe de ativos da carteira ativa",
 )
+@limiter.limit("20/minute")
 async def get_portfolio_class_ai_analysis(
+    request: Request,
     portfolio_id: int,
     asset_type: str,
     db: AsyncSession = Depends(get_db),
@@ -350,7 +360,9 @@ async def get_portfolio_class_ai_analysis(
     response_model=PortfolioAssetAiAnalysisResponse,
     summary="Análise de IA profunda por ativo da carteira ativa (posição + banco + relatórios gerenciais)",
 )
+@limiter.limit("20/minute")
 async def get_portfolio_asset_ai_analysis(
+    request: Request,
     portfolio_id: int,
     ticker: str,
     db: AsyncSession = Depends(get_db),
