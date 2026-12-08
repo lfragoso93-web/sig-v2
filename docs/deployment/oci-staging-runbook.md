@@ -2,6 +2,9 @@
 
 > Última atualização: 08/12/2026
 
+> [!IMPORTANT]
+> **Regra Obrigatória de Governança:** todo e qualquer desenvolvimento deve ser feito na branch `stable-15jun`, publicado e validado neste ambiente de **Staging OCI** (`sgi-staging-a1-01`) antes de ir para produção. Somente após validação em Staging a mudança é promovida para produção por meio de Pull Request para `main`.
+
 O ambiente de **Staging** replica a arquitetura de produção (ARM64, Docker Compose endurecido, Cloudflare Tunnel sem portas de aplicação abertas e réplica isolada do banco PostgreSQL) **100% dentro da camada OCI Always Free (custo zero)**.
 
 ---
