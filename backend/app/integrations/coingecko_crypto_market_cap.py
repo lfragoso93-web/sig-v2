@@ -5,6 +5,8 @@ from typing import Any
 
 import httpx
 
+from app.integrations.http_resilience import resilient_get
+
 logger = logging.getLogger(__name__)
 
 COINGECKO_MARKETS_URL = "https://api.coingecko.com/api/v3/coins/markets"
@@ -41,7 +43,9 @@ async def fetch_top_crypto_by_market_cap(limit: int = TOP_CRYPTO_LIMIT) -> list[
         "sparkline": "false",
     }
     async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.get(COINGECKO_MARKETS_URL, params=params)
+        response = await resilient_get(
+            client, COINGECKO_MARKETS_URL, provider="coingecko", params=params
+        )
         response.raise_for_status()
         payload = response.json()
 

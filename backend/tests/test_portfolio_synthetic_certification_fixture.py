@@ -498,9 +498,9 @@ async def test_synthetic_upload_schedules_snapshot_rebuild() -> None:
 
     with (
         patch(
-            "app.routers.portfolios.get_portfolio",
+            "app.routers.portfolios.authorize_portfolio_access",
             new_callable=AsyncMock,
-        ) as get_portfolio,
+        ) as authorize_access,
         patch(
             "app.routers.portfolios."
             "csv_import_service.import_transactions_csv",
@@ -525,7 +525,10 @@ async def test_synthetic_upload_schedules_snapshot_rebuild() -> None:
             current_user=current_user,
         )
 
-    get_portfolio.assert_awaited_once_with(db, 303, 303)
+    authorize_access.assert_awaited_once()
+    access = authorize_access.await_args.args[1]
+    assert access.portfolio_id == 303
+    assert access.user_id == 303
     import_csv.assert_awaited_once()
     assert import_csv.await_args.kwargs["dry_run"] is False
     invalidate_cache.assert_awaited_once_with(303)

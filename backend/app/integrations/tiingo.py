@@ -17,13 +17,16 @@ from typing import Optional
 
 import httpx
 
-from app.core.provider_registry import ProviderId, get_runtime_provider_key
 from app.core.log_safety import sanitize_log_value
+from app.core.provider_registry import ProviderId, get_runtime_provider_key
+from app.core.rate_limiter import tiingo_limiter
+from app.integrations.http_resilience import resilient_get
 
 logger = logging.getLogger(__name__)
 
 _BASE_URL = "https://api.tiingo.com"
 _TIMEOUT = 15.0
+_TIINGO_RETRY_STATUSES = frozenset({500, 502, 503, 504})
 
 
 def _api_key() -> Optional[str]:
@@ -59,7 +62,14 @@ async def fetch_tiingo_quote(ticker: str) -> Optional[float]:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             # 1. Tentar cotacao IEX
             iex_url = f"{_BASE_URL}/iex/{clean_ticker}"
-            resp = await client.get(iex_url, headers=headers)
+            resp = await resilient_get(
+                client,
+                iex_url,
+                provider="tiingo",
+                retry_statuses=_TIINGO_RETRY_STATUSES,
+                before_retry=tiingo_limiter.acquire,
+                headers=headers,
+            )
             if resp.status_code == 200:
                 data = resp.json()
                 if isinstance(data, list) and data:
@@ -75,7 +85,15 @@ async def fetch_tiingo_quote(ticker: str) -> Optional[float]:
             # 2. Fallback para fechamento diario EOD
             daily_url = f"{_BASE_URL}/tiingo/daily/{clean_ticker}/prices"
             params = {"sort": "-date", "columns": "adjClose,close"}
-            resp_daily = await client.get(daily_url, headers=headers, params=params)
+            resp_daily = await resilient_get(
+                client,
+                daily_url,
+                provider="tiingo",
+                retry_statuses=_TIINGO_RETRY_STATUSES,
+                before_retry=tiingo_limiter.acquire,
+                headers=headers,
+                params=params,
+            )
             if resp_daily.status_code == 200:
                 daily_data = resp_daily.json()
                 if isinstance(daily_data, list) and daily_data:
@@ -130,7 +148,15 @@ async def fetch_tiingo_history(
 
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(daily_url, headers=headers, params=params)
+            resp = await resilient_get(
+                client,
+                daily_url,
+                provider="tiingo",
+                retry_statuses=_TIINGO_RETRY_STATUSES,
+                before_retry=tiingo_limiter.acquire,
+                headers=headers,
+                params=params,
+            )
             if resp.status_code in (404, 400):
                 return []
             if resp.status_code == 429:

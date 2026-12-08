@@ -12,6 +12,8 @@ from typing import Any
 
 import httpx
 
+from app.integrations.http_resilience import resilient_get
+
 PTAX_BASE_URL = "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata"
 PTAX_TIMEOUT_SECONDS = 15.0
 PTAX_SOURCE = "BCB"
@@ -129,7 +131,9 @@ async def fetch_strict_usd_brl_period(
     owns_client = client is None
     active_client = client or httpx.AsyncClient(timeout=PTAX_TIMEOUT_SECONDS)
     try:
-        response = await active_client.get(url, params=params)
+        response = await resilient_get(
+            active_client, url, provider="bcb_ptax", params=params
+        )
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, dict):

@@ -48,6 +48,10 @@ from app.schemas.audit_log import (
     UserAuditStatsResponse, AuditLogCleanupResponse
 )
 from app.services.audit_log_service import AuditLogService
+from app.services.portfolio_access_service import ADMIN_BACKFILL_SNAPSHOTS
+from app.services.portfolio_system_access_service import (
+    authorize_system_portfolio_operation,
+)
 from datetime import datetime
 from uuid import uuid4
 import asyncio
@@ -449,6 +453,7 @@ async def admin_snapshot_backfill_one(
         False,
         description="Se true, apaga snapshots existentes do portfolio e recalcula do zero.",
     ),
+    db: AsyncSession = Depends(get_db),
     _: User = Depends(require_superadmin),
 ):
     """
@@ -457,6 +462,17 @@ async def admin_snapshot_backfill_one(
     Útil para recalcular apenas um portfolio sem afetar os demais.
     Restrito a SuperAdmins.
     """
+    if portfolio_id <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Carteira nao encontrada ou sem permissao",
+        )
+    await authorize_system_portfolio_operation(
+        db,
+        portfolio_id,
+        permission=ADMIN_BACKFILL_SNAPSHOTS,
+        purpose="admin-snapshot-backfill-one",
+    )
     background_tasks.add_task(_run_snapshot_backfill_bg, portfolio_id, force)
     return {
         "message": (

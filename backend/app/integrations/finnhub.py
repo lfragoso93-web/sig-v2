@@ -18,13 +18,16 @@ from typing import Any, Optional
 
 import httpx
 
-from app.core.provider_registry import ProviderId, get_runtime_provider_key
 from app.core.log_safety import sanitize_log_value
+from app.core.provider_registry import ProviderId, get_runtime_provider_key
+from app.core.rate_limiter import finnhub_limiter
+from app.integrations.http_resilience import resilient_get
 
 logger = logging.getLogger(__name__)
 
 _BASE_URL = "https://finnhub.io/api/v1"
 _TIMEOUT = 15.0
+_FINNHUB_RETRY_STATUSES = frozenset({500, 502, 503, 504})
 
 
 def _api_key() -> Optional[str]:
@@ -57,7 +60,15 @@ async def fetch_finnhub_quote(ticker: str) -> Optional[float]:
 
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(url, headers=headers, params=params)
+            resp = await resilient_get(
+                client,
+                url,
+                provider="finnhub",
+                retry_statuses=_FINNHUB_RETRY_STATUSES,
+                before_retry=finnhub_limiter.acquire,
+                headers=headers,
+                params=params,
+            )
             if resp.status_code == 429:
                 logger.warning("[finnhub] Limite de requisicoes atingido (HTTP 429)")
                 return None
@@ -98,7 +109,15 @@ async def fetch_finnhub_profile(ticker: str) -> Optional[dict[str, Any]]:
 
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(url, headers=headers, params=params)
+            resp = await resilient_get(
+                client,
+                url,
+                provider="finnhub",
+                retry_statuses=_FINNHUB_RETRY_STATUSES,
+                before_retry=finnhub_limiter.acquire,
+                headers=headers,
+                params=params,
+            )
             if resp.status_code != 200:
                 return None
             data = resp.json()
@@ -142,7 +161,15 @@ async def fetch_finnhub_metrics(ticker: str) -> Optional[dict[str, Any]]:
 
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(url, headers=headers, params=params)
+            resp = await resilient_get(
+                client,
+                url,
+                provider="finnhub",
+                retry_statuses=_FINNHUB_RETRY_STATUSES,
+                before_retry=finnhub_limiter.acquire,
+                headers=headers,
+                params=params,
+            )
             if resp.status_code != 200:
                 return None
             data = resp.json()
@@ -193,7 +220,15 @@ async def fetch_finnhub_recommendations(ticker: str) -> Optional[dict[str, Any]]
 
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(url, headers=headers, params=params)
+            resp = await resilient_get(
+                client,
+                url,
+                provider="finnhub",
+                retry_statuses=_FINNHUB_RETRY_STATUSES,
+                before_retry=finnhub_limiter.acquire,
+                headers=headers,
+                params=params,
+            )
             if resp.status_code != 200:
                 return None
             data = resp.json()

@@ -30,6 +30,8 @@ from typing import Optional
 
 import httpx
 
+from app.integrations.http_resilience import resilient_get
+
 from app.integrations.brapi_treasury import canonical_treasury_symbol_from_text
 
 logger = logging.getLogger(__name__)
@@ -182,7 +184,9 @@ def _parse_bond_list(bond_list: list) -> dict:
 
 async def _fetch_from_stn(client: httpx.AsyncClient) -> dict:
     """Tenta buscar o catalogo diretamente na STN (tesourodireto.com.br)."""
-    resp = await client.get(_TN_BONDS_URL, headers=_BROWSER_HEADERS)
+    resp = await resilient_get(
+        client, _TN_BONDS_URL, provider="tesouro_stn", headers=_BROWSER_HEADERS
+    )
     resp.raise_for_status()
     data = resp.json()
     response = data.get("response") or data
@@ -197,8 +201,10 @@ async def _fetch_from_stn(client: httpx.AsyncClient) -> dict:
 
 async def _fetch_from_transparente(client: httpx.AsyncClient) -> dict:
     """Fallback: busca catalogo via API do Tesouro Transparente."""
-    resp = await client.get(
+    resp = await resilient_get(
+        client,
         _TN_TRANSPARENTE_URL,
+        provider="tesouro_transparente",
         headers={
             "User-Agent": _BROWSER_HEADERS["User-Agent"],
             "Accept": "application/json, */*",

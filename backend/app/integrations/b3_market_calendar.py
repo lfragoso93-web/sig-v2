@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.integrations.http_resilience import resilient_get
+
 
 _B3_HOST = "www.b3.com.br"
 _MAX_RESPONSE_BYTES = 2_000_000
@@ -31,7 +33,9 @@ async def fetch_b3_annual_calendar_page(
         follow_redirects=False,
     )
     try:
-        response = await active_client.get(source_url)
+        response = await resilient_get(
+            active_client, source_url, provider="b3_calendar"
+        )
         response.raise_for_status()
         if len(response.content) > _MAX_RESPONSE_BYTES:
             raise ValueError(

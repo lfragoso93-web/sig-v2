@@ -23,11 +23,14 @@ from typing import Optional
 import httpx
 
 from app.core.provider_registry import ProviderId, get_runtime_provider_key
+from app.core.rate_limiter import alpha_vantage_limiter
+from app.integrations.http_resilience import resilient_get
 
 logger = logging.getLogger(__name__)
 
 _BASE_URL = "https://www.alphavantage.co/query"
 _TIMEOUT = 15.0
+_ALPHA_VANTAGE_RETRY_STATUSES = frozenset({500, 502, 503, 504})
 
 
 def _api_key() -> Optional[str]:
@@ -64,7 +67,14 @@ async def fetch_global_quote(ticker: str) -> Optional[float]:
     params = {"function": "GLOBAL_QUOTE", "symbol": ticker, "apikey": _api_key()}
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(_BASE_URL, params=params)
+            resp = await resilient_get(
+                client,
+                _BASE_URL,
+                provider="alpha_vantage",
+                retry_statuses=_ALPHA_VANTAGE_RETRY_STATUSES,
+                before_retry=alpha_vantage_limiter.acquire,
+                params=params,
+            )
             resp.raise_for_status()
             data = resp.json()
 
@@ -109,7 +119,14 @@ async def fetch_daily_history(ticker: str, days_back: int = 100) -> list[tuple[d
 
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(_BASE_URL, params=params)
+            resp = await resilient_get(
+                client,
+                _BASE_URL,
+                provider="alpha_vantage",
+                retry_statuses=_ALPHA_VANTAGE_RETRY_STATUSES,
+                before_retry=alpha_vantage_limiter.acquire,
+                params=params,
+            )
             resp.raise_for_status()
             data = resp.json()
 

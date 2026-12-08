@@ -29,6 +29,8 @@ from typing import Optional
 
 import httpx
 
+from app.integrations.http_resilience import resilient_get
+
 logger = logging.getLogger(__name__)
 
 _BASE = "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata"
@@ -108,7 +110,7 @@ async def fetch_usd_brl_period(
         }
 
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(url, params=params)
+            resp = await resilient_get(client, url, provider="bcb", params=params)
             resp.raise_for_status()
             data = resp.json()
 
@@ -144,7 +146,7 @@ async def fetch_usd_brl_day(date_str: str) -> Optional[float]:
         }
 
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(url, params=params)
+            resp = await resilient_get(client, url, provider="bcb", params=params)
             resp.raise_for_status()
             data = resp.json()
 
