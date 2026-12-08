@@ -1,0 +1,8 @@
+# Staging runtime identity override for OCI Staging (stable-15jun).
+# Layered after docker-compose.oci.yml so production stays fail-closed on main
+# while Staging declares ENVIRONMENT=staging and APP_BRANCH=stable-15jun.
+services:
+  backend:
+    environment:
+      ENVIRONMENT: staging
+      APP_BRANCH: ${APP_BRANCH:-stable-15jun}

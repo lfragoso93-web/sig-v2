@@ -29,8 +29,8 @@ O ambiente de **Staging** replica a arquitetura de produção (ARM64, Docker Com
 
 ## 3. Deploy Automático (`stable-15jun`)
 
-- Workflow: `.github/workflows/deploy-oci-staging.yml` (`Deploy to OCI Staging`).
-- Disparo automático após `SIG v2 CI/CD` aprovado em push na branch `stable-15jun`, ou manual via `workflow_dispatch`.
+- Workflow: `.github/workflows/deploy-oci-staging.yml` (`Deploy to OCI Staging`), usando `docker-compose.staging.yml` para declarar `ENVIRONMENT=staging` e `APP_BRANCH=stable-15jun` sem enfraquecer a validação fail-closed de produção.
+- Disparo automático após `SIG v2 CI/CD` aprovado em push na branch `stable-15jun`, ou manual via `workflow_dispatch` (sempre resolvendo a partir de `origin/stable-15jun`).
 - Secret adicional usado: `OCI_STAGING_HOST` (reutiliza `OCI_USER`, `OCI_SSH_KEY` e `OCI_SSH_PORT`).
 - Valida o deploy executando `scripts/oci_smoke_test.sh`.
 
