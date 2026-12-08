@@ -164,11 +164,13 @@ jobs:
             export APP_BRANCH="main"
             export APP_COMMIT_SHA
 
-            echo "==> Salvando snapshot de imagens locais (:previous) para rollback rápido..."
+            echo "==> Salvando snapshot das imagens em execução (:previous) para rollback rápido..."
             HAS_PREVIOUS_IMAGES="0"
-            if docker image inspect sig-v2-backend:latest >/dev/null 2>&1 && docker image inspect sig-v2-frontend:latest >/dev/null 2>&1; then
-              docker tag sig-v2-backend:latest sig-v2-backend:previous
-              docker tag sig-v2-frontend:latest sig-v2-frontend:previous
+            BACKEND_PREV_IMG="$(docker inspect --format='{{.Image}}' sig-v2-backend-1 2>/dev/null || true)"
+            FRONTEND_PREV_IMG="$(docker inspect --format='{{.Image}}' sig-v2-frontend-1 2>/dev/null || true)"
+            if [ -n "${BACKEND_PREV_IMG}" ] && [ -n "${FRONTEND_PREV_IMG}" ]; then
+              docker tag "${BACKEND_PREV_IMG}" sig-v2-backend:previous
+              docker tag "${FRONTEND_PREV_IMG}" sig-v2-frontend:previous
               HAS_PREVIOUS_IMAGES="1"
             fi
 
