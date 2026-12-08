@@ -164,24 +164,43 @@ jobs:
             export APP_BRANCH="main"
             export APP_COMMIT_SHA
 
+            echo "==> Salvando snapshot de imagens locais (:previous) para rollback rápido..."
+            HAS_PREVIOUS_IMAGES="0"
+            if docker image inspect sig-v2-backend:latest >/dev/null 2>&1 && docker image inspect sig-v2-frontend:latest >/dev/null 2>&1; then
+              docker tag sig-v2-backend:latest sig-v2-backend:previous
+              docker tag sig-v2-frontend:latest sig-v2-frontend:previous
+              HAS_PREVIOUS_IMAGES="1"
+            fi
+
+            rollback_to_previous() {
+              if [ "${HAS_PREVIOUS_IMAGES}" = "1" ]; then
+                echo "[deploy-oci] AVISO: falha detectada; restaurando imagens :previous..." >&2
+                docker tag sig-v2-backend:previous sig-v2-backend:latest || true
+                docker tag sig-v2-frontend:previous sig-v2-frontend:latest || true
+                compose up -d --no-deps --no-build backend || true
+                compose up -d --no-deps --no-build frontend || true
+                compose up -d --no-deps --force-recreate cloudflared || true
+              fi
+            }
+
             echo "==> Rebuildando imagens sequencialmente (otimizado para 1 OCPU)..."
             compose build backend
             compose build frontend
 
             echo "==> Atualizando containers backend e frontend..."
-            compose up -d --no-deps backend
-            compose up -d --no-deps frontend
-            compose up -d --no-deps --force-recreate cloudflared
+            compose up -d --no-deps backend || { rollback_to_previous; exit 1; }
+            compose up -d --no-deps frontend || { rollback_to_previous; exit 1; }
+            compose up -d --no-deps --force-recreate cloudflared || { rollback_to_previous; exit 1; }
 
             echo "==> Aguardando estabilização do backend..."
-            compose exec -T backend python -c "import base64;exec(base64.b64decode('aW1wb3J0IHRpbWUKZnJvbSB1cmxsaWIucmVxdWVzdCBpbXBvcnQgdXJsb3Blbgpmb3IgYXR0ZW1wdCBpbiByYW5nZSgxNSk6CiAgICB0cnk6CiAgICAgICAgd2l0aCB1cmxvcGVuKCJodHRwOi8vMTI3LjAuMC4xOjgwMDAvaGVhbHRoIiwgdGltZW91dD0yKSBhcyByZXNwb25zZToKICAgICAgICAgICAgaWYgcmVzcG9uc2Uuc3RhdHVzID09IDIwMDoKICAgICAgICAgICAgICAgIGJyZWFrCiAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigiYmFja2VuZCBoZWFsdGggZW5kcG9pbnQgcmV0dXJuZWQgYSBub24tMjAwIHJlc3BvbnNlIikKICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgaWYgYXR0ZW1wdCA9PSAxNDoKICAgICAgICAgICAgcmFpc2UKICAgICAgICB0aW1lLnNsZWVwKDIpCmVsc2U6CiAgICByYWlzZSBTeXN0ZW1FeGl0KCJiYWNrZW5kIGRpZCBub3QgYmVjb21lIGhlYWx0aHkiKQ=='))"
+            compose exec -T backend python -c "import base64;exec(base64.b64decode('aW1wb3J0IHRpbWUKZnJvbSB1cmxsaWIucmVxdWVzdCBpbXBvcnQgdXJsb3Blbgpmb3IgYXR0ZW1wdCBpbiByYW5nZSgxNSk6CiAgICB0cnk6CiAgICAgICAgd2l0aCB1cmxvcGVuKCJodHRwOi8vMTI3LjAuMC4xOjgwMDAvaGVhbHRoIiwgdGltZW91dD0yKSBhcyByZXNwb25zZToKICAgICAgICAgICAgaWYgcmVzcG9uc2Uuc3RhdHVzID09IDIwMDoKICAgICAgICAgICAgICAgIGJyZWFrCiAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigiYmFja2VuZCBoZWFsdGggZW5kcG9pbnQgcmV0dXJuZWQgYSBub24tMjAwIHJlc3BvbnNlIikKICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgaWYgYXR0ZW1wdCA9PSAxNDoKICAgICAgICAgICAgcmFpc2UKICAgICAgICB0aW1lLnNsZWVwKDIpCmVsc2U6CiAgICByYWlzZSBTeXN0ZW1FeGl0KCJiYWNrZW5kIGRpZCBub3QgYmVjb21lIGhlYWx0aHkiKQ=='))" || { rollback_to_previous; exit 1; }
             echo "==> Validando saúde dos serviços..."
             compose ps
-            compose exec -T backend curl -fsS http://localhost:8000/health
+            compose exec -T backend curl -fsS http://localhost:8000/health || { rollback_to_previous; exit 1; }
             echo ""
-            compose exec -T db pg_isready -U "${POSTGRES_USER:-sgi}"
-            compose exec -T redis redis-cli ping | grep -q PONG
-            COMPOSE_PROJECT_NAME=sig-v2 sh scripts/oci_smoke_test.sh
+            compose exec -T db pg_isready -U "${POSTGRES_USER:-sgi}" || { rollback_to_previous; exit 1; }
+            compose exec -T redis redis-cli ping | grep -q PONG || { rollback_to_previous; exit 1; }
+            COMPOSE_PROJECT_NAME=sig-v2 sh scripts/oci_smoke_test.sh || { rollback_to_previous; exit 1; }
 
             RUNTIME_BRANCH="$(compose exec -T backend printenv APP_BRANCH | tr -d '\r')"
             RUNTIME_SHA="$(compose exec -T backend printenv APP_COMMIT_SHA | tr -d '\r')"
@@ -221,7 +240,7 @@ jobs:
               CERT_CONFIRMATION="$(compose exec -T backend python -c \
                 "import json; print(json.load(open('${CERT_DRY_RUN}', encoding='utf-8'))['plan']['confirmation'])")"
               if [ -z "${CERT_CONFIRMATION}" ]; then
-                echo "[deploy-oci] ERRO: dry-run nÃ£o emitiu confirmaÃ§Ã£o de certificaÃ§Ã£o." >&2
+                echo "[deploy-oci] ERRO: dry-run não emitiu confirmação de certificação." >&2
                 exit 1
               fi
               compose exec -T backend python -m app.cli.real_data_release_certification \
@@ -235,11 +254,11 @@ jobs:
                 --execute \
                 --confirmation "${CERT_CONFIRMATION}" > /dev/null
             elif [ "${CERT_MODE}" != "already-certified" ]; then
-              echo "[deploy-oci] ERRO: modo de certificaÃ§Ã£o inesperado." >&2
+              echo "[deploy-oci] ERRO: modo de certificação inesperado." >&2
               exit 1
             fi
 
-            echo "==> Validando prontidÃ£o certificada para o SHA implantado..."
+            echo "==> Validando prontidão certificada para o SHA implantado..."
             compose exec -T backend curl -fsS http://localhost:8000/ready
             echo ""
 

@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
+import { createContext, useCallback, useContext, useState, useEffect, useMemo, ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
@@ -44,25 +44,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { setTheme } = useTheme()
-  const authStore = useAuthStore()
+  const authToken = useAuthStore((s) => s.token)
+  const authStoreLogin = useAuthStore((s) => s.login)
+  const authStoreLogout = useAuthStore((s) => s.logout)
   const clearSelectedPortfolio = useAppStore((s) => s.clearSelectedPortfolio)
 
-  const resetUserScopedState = async () => {
+  const resetUserScopedState = useCallback(async () => {
     clearSelectedPortfolio()
     await queryClient.cancelQueries()
     queryClient.clear()
-  }
+  }, [clearSelectedPortfolio, queryClient])
 
-  const loadMe = async (): Promise<User> => {
+  const loadMe = useCallback(async (): Promise<User> => {
     const { data } = await api.get<User>('/users/me')
     setUser(data)
     setTheme(data.theme_preference ?? 'dark')
     return data
-  }
+  }, [setTheme])
 
   // Hidratação inicial: carrega usuário se há token salvo.
   useEffect(() => {
-    const token = authStore.token ?? localStorage.getItem('sig_token')
+    const token = authToken ?? localStorage.getItem('sig_token')
     if (!token) {
       setIsLoading(false)
       return
@@ -70,7 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     api.defaults.headers.common['Authorization'] = `Bearer ${token}`
     loadMe()
       .catch(() => {
-        authStore.logout()
+        authStoreLogout()
         clearAllTokens()
         delete api.defaults.headers.common['Authorization']
         void resetUserScopedState()
@@ -78,8 +80,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setIsLoading(false))
   }, [])
 
+  // login direto com tokens
+  const loginWithTokens = useCallback(async (accessToken: string, refreshToken: string) => {
+    await resetUserScopedState()
+    setUser(null)
+
+    localStorage.setItem('sig_token', accessToken)
+    localStorage.setItem('sig_refresh', refreshToken)
+    api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`
+
+    const me = await loadMe()
+
+    authStoreLogin(accessToken, {
+      id: me.id,
+      email: me.email,
+      name: me.name,
+      role: me.role,
+      theme_preference: me.theme_preference,
+    })
+
+    // Navega conforme onboarding_completed
+    if (!me.onboarding_completed) {
+      navigate('/welcome', { replace: true })
+    } else {
+      navigate('/carteira', { replace: true })
+    }
+  }, [authStoreLogin, loadMe, navigate, resetUserScopedState])
+
   // login via email+senha — suporta desafio MFA ou login direto
-  const login = async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string) => {
     const { data: resp } = await api.post<{
       access_token?: string
       refresh_token?: string
@@ -94,52 +123,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (resp.access_token && resp.refresh_token) {
       await loginWithTokens(resp.access_token, resp.refresh_token)
     }
-  }
+  }, [loginWithTokens])
 
-  // login direto com tokens
-  const loginWithTokens = async (accessToken: string, refreshToken: string) => {
-    await resetUserScopedState()
-    setUser(null)
-
-    localStorage.setItem('sig_token', accessToken)
-    localStorage.setItem('sig_refresh', refreshToken)
-    api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`
-
-    const me = await loadMe()
-
-    authStore.login(accessToken, {
-      id: me.id,
-      email: me.email,
-      name: me.name,
-      role: me.role,
-      theme_preference: me.theme_preference,
-    })
-
-    // Navega conforme onboarding_completed
-    if (!me.onboarding_completed) {
-      navigate('/welcome', { replace: true })
-    } else {
-      navigate('/carteira', { replace: true })
-    }
-  }
-
-  const logout = () => {
+  const logout = useCallback(() => {
     clearAllTokens()
     delete api.defaults.headers.common['Authorization']
-    authStore.logout()
+    authStoreLogout()
     setUser(null)
     void resetUserScopedState()
     try {
-      navigate('/login', { replace: true })
+      navigate('/auth/login', { replace: true })
     } catch {
-      window.location.replace('/login')
+      window.location.replace('/auth/login')
     }
-  }
+  }, [authStoreLogout, navigate, resetUserScopedState])
 
-  const refreshUser = async () => { await loadMe() }
+  const refreshUser = useCallback(async () => { await loadMe() }, [loadMe])
 
-  return (
-    <AuthContext.Provider value={{
+  const contextValue = useMemo(
+    () => ({
       user,
       isLoading,
       isAuthenticated: !!user,
@@ -148,7 +150,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       refreshUser,
       setUser,
-    }}>
+    }),
+    [user, isLoading, login, loginWithTokens, logout, refreshUser],
+  )
+
+  return (
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   )
