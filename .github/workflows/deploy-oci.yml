@@ -174,7 +174,9 @@ jobs:
 
             rollback_to_previous() {
               if [ "${HAS_PREVIOUS_IMAGES}" = "1" ]; then
-                echo "[deploy-oci] AVISO: falha detectada; restaurando imagens :previous..." >&2
+                echo "[deploy-oci] AVISO: falha detectada; restaurando imagens :previous e identidade ${PREDEPLOY_SHA}..." >&2
+                export APP_BRANCH="${PREDEPLOY_BRANCH}"
+                export APP_COMMIT_SHA="${PREDEPLOY_SHA}"
                 docker tag sig-v2-backend:previous sig-v2-backend:latest || true
                 docker tag sig-v2-frontend:previous sig-v2-frontend:latest || true
                 compose up -d --no-deps --no-build backend || true
