@@ -3,6 +3,8 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 128
+    mem_limit: 1536m
+    cpus: 0.75
 
   redis:
     user: redis
@@ -16,6 +18,8 @@ services:
       - /data:rw,noexec,nosuid,uid=999,gid=999,size=16m
       - /tmp:rw,noexec,nosuid,size=16m
     pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.25
 
   backend:
     ports: !reset []
@@ -40,6 +44,8 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=256m
     pids_limit: 256
+    mem_limit: 2048m
+    cpus: 0.90
     healthcheck:
       start_period: 90s
       retries: 5
@@ -65,6 +71,14 @@ services:
       - /run:rw,noexec,nosuid,uid=101,gid=101,size=4m
       - /tmp:rw,noexec,nosuid,size=16m
     pids_limit: 128
+    mem_limit: 256m
+    cpus: 0.50
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/index.html >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     depends_on:
       backend:
         condition: service_healthy
@@ -79,6 +93,8 @@ services:
       - ALL
     read_only: true
     pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.50
     environment:
       TUNNEL_TOKEN_FILE: /run/secrets/cloudflare_tunnel_token
     secrets:
@@ -89,7 +105,7 @@ services:
       - run
     depends_on:
       frontend:
-        condition: service_started
+        condition: service_healthy
     networks:
       - sig-net
 

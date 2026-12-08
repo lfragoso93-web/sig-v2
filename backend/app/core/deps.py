@@ -3,6 +3,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import decode_token
+from app.core.token_blacklist import is_blacklisted, is_user_session_revoked
 from app.models.user import User
 from sqlalchemy import select
 
@@ -30,11 +31,23 @@ async def get_current_user(
     if not payload or payload.get("type") != "access":
         raise credentials_exception
 
-    user_id: str = payload.get("sub")
-    if not user_id:
+    raw_user_id = payload.get("sub")
+    if not raw_user_id:
         raise credentials_exception
 
-    result = await db.execute(select(User).where(User.id == int(user_id)))
+    try:
+        user_id = int(raw_user_id)
+    except (TypeError, ValueError):
+        raise credentials_exception
+
+    jti = payload.get("jti")
+    if jti and await is_blacklisted(str(jti)):
+        raise credentials_exception
+
+    if await is_user_session_revoked(user_id, payload):
+        raise credentials_exception
+
+    result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user or not user.is_active:
         raise credentials_exception

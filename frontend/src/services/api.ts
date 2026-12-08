@@ -7,17 +7,30 @@ const _raw = import.meta.env.VITE_API_URL
 
 const BASE_URL = _raw.endsWith('/api/v1') ? _raw.slice(0, -7) : _raw
 
+const DEFAULT_TIMEOUT_MS = 30_000
+const LONG_RUNNING_TIMEOUT_MS = 90_000
+const LONG_RUNNING_ROUTE_RE =
+  /\/(ai-analysis|ask|comparison\/ai-analysis|import|admin\/(bootstrap|backup|dividends\/deduplicate)|rebuild)(\/|$|\?)/
+
 const api = axios.create({
   baseURL: `${BASE_URL}/api/v1`,
+  timeout: DEFAULT_TIMEOUT_MS,
   headers: { 'Content-Type': 'application/json' },
 })
 
-// Injeta token em toda requisição
+// Injeta token e ajusta timeout para rotas longas (IA/LLM com fallback, imports e admin)
 api.interceptors.request.use((config) => {
   const token =
     useAuthStore.getState().token ?? localStorage.getItem('sig_token')
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
+  }
+  if (
+    config.timeout === DEFAULT_TIMEOUT_MS &&
+    typeof config.url === 'string' &&
+    LONG_RUNNING_ROUTE_RE.test(config.url)
+  ) {
+    config.timeout = LONG_RUNNING_TIMEOUT_MS
   }
   return config
 })
@@ -37,7 +50,7 @@ async function tryRefreshAccessToken(): Promise<string | null> {
       .post<{ access_token?: string; refresh_token?: string }>(
         `${BASE_URL}/api/v1/auth/refresh`,
         { refresh_token: refreshToken },
-        { headers: { 'Content-Type': 'application/json' } }
+        { timeout: 15_000, headers: { 'Content-Type': 'application/json' } }
       )
       .then((res) => {
         const nextAccess = res.data?.access_token
@@ -65,7 +78,7 @@ function forceLogoutRedirect() {
   localStorage.removeItem('sig_refresh')
   localStorage.removeItem('sig-auth')
   delete api.defaults.headers.common['Authorization']
-  window.location.replace('/login')
+  window.location.replace('/auth/login')
 }
 
 // Renovação silenciosa em 401 via refresh_token; logout apenas se refresh falhar

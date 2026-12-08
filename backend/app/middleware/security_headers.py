@@ -11,10 +11,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     Adiciona headers de segurança recomendados:
     - X-Content-Type-Options: nosniff
     - X-Frame-Options: DENY
-    - X-XSS-Protection: 1; mode=block
     - Strict-Transport-Security: max-age=31536000; includeSubDomains
     - Content-Security-Policy: política restritiva
     - Referrer-Policy: strict-origin-when-cross-origin
+    - Permissions-Policy: desabilita features não utilizadas
     """
 
     async def dispatch(self, request: Request, call_next):
@@ -26,11 +26,14 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # Previne clickjacking
         response.headers["X-Frame-Options"] = "DENY"
 
-        # XSS Protection (ainda útil para navegadores antigos)
-        response.headers["X-XSS-Protection"] = "1; mode=block"
-
-        # HSTS - força HTTPS (apenas em produção)
-        if request.url.hostname not in ["localhost", "127.0.0.1"]:
+        # HSTS - força HTTPS fora de localhost ou atrás de proxy TLS (Cloudflare Tunnel)
+        forwarded_proto = (
+            (request.headers.get("x-forwarded-proto") or "")
+            .split(",")[0]
+            .strip()
+            .lower()
+        )
+        if forwarded_proto == "https" or request.url.hostname not in ["localhost", "127.0.0.1"]:
             response.headers["Strict-Transport-Security"] = (
                 "max-age=31536000; includeSubDomains"
             )

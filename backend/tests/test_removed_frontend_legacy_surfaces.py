@@ -46,8 +46,11 @@ def test_patrimonio_routes_use_the_canonical_page_and_direct_children() -> None:
     _require_frontend_checkout()
     source = (FRONTEND_SRC / "main.tsx").read_text(encoding="utf-8")
 
-    assert "from '@/pages/PatrimonioPage'" in source
-    assert "from '@/pages/patrimonio/PatrimonioPage'" not in source
+    assert (
+        "from '@/pages/PatrimonioPage'" in source
+        or "import('@/pages/PatrimonioPage')" in source
+    )
+    assert "@/pages/patrimonio/PatrimonioPage" not in source
     assert "path: 'patrimonio/renda-variavel'" in source
     assert "path: 'patrimonio/tesouro'" in source
     assert "path: 'patrimonio/renda-fixa'" in source

@@ -126,11 +126,16 @@ async def lifespan(app: FastAPI):
     await engine.dispose()
 
 
+_is_production = settings.ENVIRONMENT.strip().lower() == "production"
+
 app = FastAPI(
     title="SGI API",
     description="Sistema de Gestão de Investimentos",
     version="2.0.0",
     lifespan=lifespan,
+    docs_url=None if _is_production else "/docs",
+    redoc_url=None if _is_production else "/redoc",
+    openapi_url=None if _is_production else "/openapi.json",
 )
 
 app.state.limiter = limiter
