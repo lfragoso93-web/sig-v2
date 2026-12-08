@@ -46,9 +46,9 @@ docker exec sig-v2-db-1 sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc
 
 # 2. Transferir o dump para a VM de Staging e remover o arquivo temporário da produção.
 
-# 3. Na VM de Staging:
+# 3. Na VM de Staging (restauração transacional atômica; só remove o dump se tiver sucesso):
 docker cp /tmp/sgi_prod_for_staging.dump sig-v2-db-1:/tmp/staging_seed.dump
-rm -f /tmp/sgi_prod_for_staging.dump
-docker exec sig-v2-db-1 sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-privileges /tmp/staging_seed.dump || true'
+docker exec sig-v2-db-1 sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-privileges --single-transaction --exit-on-error /tmp/staging_seed.dump'
 docker exec sig-v2-db-1 rm -f /tmp/staging_seed.dump
+rm -f /tmp/sgi_prod_for_staging.dump
 ```
