@@ -1,0 +1,101 @@
+name: Deploy to OCI Staging
+
+on:
+  workflow_run:
+    workflows: ["SIG v2 CI/CD"]
+    branches: ["stable-15jun"]
+    types:
+      - completed
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-oci-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-staging:
+    name: Rebuild and Deploy Staging (stable-15jun) via SSH
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event.workflow_run.conclusion == 'success' &&
+           github.event.workflow_run.event == 'push' &&
+           github.event.workflow_run.head_branch == 'stable-15jun') }}
+    steps:
+      - name: Deploy and Rebuild SGI v2 Staging Stack via SSH
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
+        with:
+          host: ${{ secrets.OCI_STAGING_HOST }}
+          username: ${{ secrets.OCI_USER }}
+          key: ${{ secrets.OCI_SSH_KEY }}
+          port: ${{ secrets.OCI_SSH_PORT || 22 }}
+          envs: TARGET_SHA
+          command_timeout: 25m
+          script: |
+            set -eu
+
+            TARGET_BRANCH="stable-15jun"
+            DEPLOY_DIR="/opt/sig-v2"
+
+            if [ ! -d "${DEPLOY_DIR}/.git" ]; then
+              echo "[deploy-oci-staging] ERRO: Repositório não encontrado em ${DEPLOY_DIR}." >&2
+              exit 1
+            fi
+
+            cd -P "${DEPLOY_DIR}"
+
+            compose() {
+              docker compose -p sig-v2 \
+                -f docker-compose.yml \
+                -f docker-compose.prod.yml \
+                -f docker-compose.oci.yml \
+                -f docker-compose.staging.yml "$@"
+            }
+
+            echo "==> Atualizando branch ${TARGET_BRANCH} em Staging..."
+            git fetch origin "${TARGET_BRANCH}"
+            git checkout "${TARGET_BRANCH}"
+            if [ -n "${TARGET_SHA:-}" ]; then
+              if ! git merge-base --is-ancestor "${TARGET_SHA}" "origin/${TARGET_BRANCH}" 2>/dev/null; then
+                echo "[deploy-oci-staging] ERRO: SHA aprovado ${TARGET_SHA} não pertence a origin/${TARGET_BRANCH}; abortando deploy automático." >&2
+                exit 1
+              fi
+              git reset --hard "${TARGET_SHA}"
+            else
+              git reset --hard "origin/${TARGET_BRANCH}"
+            fi
+
+            FULL_SHA="$(git rev-parse HEAD)"
+            echo "==> SHA alvo de Staging: ${FULL_SHA}"
+
+            if [ -f ".env" ]; then
+              if grep -q '^APP_COMMIT_SHA=' .env; then
+                sed -i "s/^APP_COMMIT_SHA=.*/APP_COMMIT_SHA=${FULL_SHA}/" .env
+              else
+                printf '\nAPP_COMMIT_SHA=%s\n' "${FULL_SHA}" >> .env
+              fi
+              if grep -q '^APP_BRANCH=' .env; then
+                sed -i "s/^APP_BRANCH=.*/APP_BRANCH=${TARGET_BRANCH}/" .env
+              else
+                printf 'APP_BRANCH=%s\n' "${TARGET_BRANCH}" >> .env
+              fi
+            fi
+
+            echo "==> Reconstruindo e iniciando stack de Staging..."
+            compose up -d --build
+            sleep 12
+
+            echo "==> Executando smoke test de Staging..."
+            bash scripts/oci_smoke_test.sh
+
+            echo "=========================================================="
+            echo " Deploy de Staging concluído com sucesso no OCI!"
+            echo " Runtime SHA: ${FULL_SHA}"
+            echo " URL: https://sgi-staging.lfconsultoria.dpdns.org"
+            echo "=========================================================="

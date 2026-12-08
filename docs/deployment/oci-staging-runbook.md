@@ -1,0 +1,54 @@
+# SGI v2 — Ambiente de Staging na OCI (`stable-15jun`)
+
+> Última atualização: 08/12/2026
+
+O ambiente de **Staging** replica a arquitetura de produção (ARM64, Docker Compose endurecido, Cloudflare Tunnel sem portas de aplicação abertas e réplica isolada do banco PostgreSQL) **100% dentro da camada OCI Always Free (custo zero)**.
+
+---
+
+## 1. Inventário Always Free (Produção + Staging)
+
+| Recurso | Produção (`sgi-prod-a1-01`) | Staging (`sgi-staging-a1-01`) | Total | Limite Always Free |
+|---|---|---|---|---|
+| Compute ARM (`VM.Standard.A1.Flex`) | 2 OCPUs / 12 GB RAM | 2 OCPUs / 12 GB RAM | **4 OCPUs / 24 GB RAM** | 4 OCPUs / 24 GB RAM |
+| Boot Volume | 80 GB | 60 GB | **140 GB** | 200 GB (60 GB livres) |
+| VCN / NSG | `sgi-vcn-public` / `SGI-NSG` | Reutilizados | **1 VCN** | 2 VCNs |
+| NAT Gateway / LB / Reserved IP | 0 / 0 / 0 | 0 / 0 / 0 | **0** | 0 pagos |
+| Cloudflare Tunnel + Universal SSL | `sgi` (`sgi.lfconsultoria.dpdns.org`) | `sgi-staging` (`sgi-staging.lfconsultoria.dpdns.org`) | **2 túneis** | Gratuito (`*.lfconsultoria.dpdns.org`) |
+
+---
+
+## 2. Isolamento de Segurança em Staging
+
+- **URL pública:** `https://sgi-staging.lfconsultoria.dpdns.org` (protegida pelas mesmas regras WAF gratuitas da Cloudflare: métodos HTTP, auth malformada, threat score e geo-challenge fora do Brasil exceto `GET /api/health`).
+- **E-mail desativado:** `SMTP_USER` e `SMTP_PASSWORD` permanecem vazios no `/opt/sig-v2/.env` de Staging para garantir que nenhum e-mail transacional ou alerta de proventos seja enviado aos usuários a partir de Staging.
+- **Bootstrap automático desativado:** `ENABLE_BOOT_MARKET_SYNC=false`.
+- **Banco isolado:** volume PostgreSQL próprio na VM `sgi-staging-a1-01`, sem qualquer conexão de escrita com a produção.
+
+---
+
+## 3. Deploy Automático (`stable-15jun`)
+
+- Workflow: `.github/workflows/deploy-oci-staging.yml` (`Deploy to OCI Staging`), usando `docker-compose.staging.yml` para declarar `ENVIRONMENT=staging` e `APP_BRANCH=stable-15jun` sem enfraquecer a validação fail-closed de produção.
+- Disparo automático após `SIG v2 CI/CD` aprovado em push na branch `stable-15jun`, ou manual via `workflow_dispatch` (sempre resolvendo a partir de `origin/stable-15jun`).
+- Secret adicional usado: `OCI_STAGING_HOST` (reutiliza `OCI_USER`, `OCI_SSH_KEY` e `OCI_SSH_PORT`).
+- Valida o deploy executando `scripts/oci_smoke_test.sh`.
+
+---
+
+## 4. Re-clonar Banco de Produção para Staging (sob demanda)
+
+A operação realiza apenas leitura (`pg_dump -Fc`) na produção e restaura no PostgreSQL isolado de Staging:
+
+```bash
+# 1. Na VM de produção (somente leitura):
+docker exec sig-v2-db-1 sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > /tmp/sgi_prod_for_staging.dump
+
+# 2. Transferir o dump para a VM de Staging e remover o arquivo temporário da produção.
+
+# 3. Na VM de Staging (restauração transacional atômica; só remove o dump se tiver sucesso):
+docker cp /tmp/sgi_prod_for_staging.dump sig-v2-db-1:/tmp/staging_seed.dump
+docker exec sig-v2-db-1 sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-privileges --single-transaction --exit-on-error /tmp/staging_seed.dump'
+docker exec sig-v2-db-1 rm -f /tmp/staging_seed.dump
+rm -f /tmp/sgi_prod_for_staging.dump
+```
