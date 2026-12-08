@@ -61,7 +61,11 @@ jobs:
             echo "==> Atualizando branch ${TARGET_BRANCH} em Staging..."
             git fetch origin "${TARGET_BRANCH}"
             git checkout "${TARGET_BRANCH}"
-            if [ -n "${TARGET_SHA:-}" ] && git merge-base --is-ancestor "${TARGET_SHA}" "origin/${TARGET_BRANCH}" 2>/dev/null; then
+            if [ -n "${TARGET_SHA:-}" ]; then
+              if ! git merge-base --is-ancestor "${TARGET_SHA}" "origin/${TARGET_BRANCH}" 2>/dev/null; then
+                echo "[deploy-oci-staging] ERRO: SHA aprovado ${TARGET_SHA} não pertence a origin/${TARGET_BRANCH}; abortando deploy automático." >&2
+                exit 1
+              fi
               git reset --hard "${TARGET_SHA}"
             else
               git reset --hard "origin/${TARGET_BRANCH}"
