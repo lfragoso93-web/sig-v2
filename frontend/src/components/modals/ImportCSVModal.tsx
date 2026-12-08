@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { X, Upload, Download, AlertCircle, CheckCircle, AlertTriangle } from 'lucide-react'
 import api from '@/services/api'
 import { getApiValidationErrorMessage } from '@/utils/apiError'
+import { useEscapeKey } from '@/hooks/useEscapeKey'
 
 interface Props {
   portfolioId: number
@@ -78,6 +79,7 @@ function getAdapterLabel(format?: string | null): string {
 }
 
 export default function ImportCSVModal({ portfolioId, onClose, onSuccess }: Props) {
+  useEscapeKey(onClose)
   const queryClient = useQueryClient()
   const [step, setStep] = useState<'upload' | 'preview' | 'results'>('upload')
   const [file, setFile] = useState<File | null>(null)

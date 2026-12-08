@@ -27,7 +27,7 @@ function LoadingSpinner() {
  * Redireciona para /welcome se onboarding não concluído.
  */
 export default function ProtectedRoute({ children }: { children?: React.ReactNode }) {
-  const { token } = useAuthStore()
+  const token = useAuthStore((s) => s.token)
   const { user, isLoading } = useAuth()
   const location = useLocation()
 
@@ -50,7 +50,7 @@ export default function ProtectedRoute({ children }: { children?: React.ReactNod
  * (evita loop infinito de redirect).
  */
 export function OnboardingRoute({ children }: { children: React.ReactNode }) {
-  const { token } = useAuthStore()
+  const token = useAuthStore((s) => s.token)
   const { isLoading } = useAuth()
 
   const hasToken = token || localStorage.getItem('sig_token')

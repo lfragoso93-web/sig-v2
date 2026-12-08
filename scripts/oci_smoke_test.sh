@@ -29,12 +29,16 @@ docker compose $COMPOSE_FILES exec -T backend curl -fsS http://localhost:8000/he
   || fail "backend /health failed"
 ok "backend /health succeeded"
 
-docker compose $COMPOSE_FILES exec -T frontend wget -qO- http://127.0.0.1:80/index.html >/dev/null \
-  || fail "frontend /index.html failed"
+if ! docker compose $COMPOSE_FILES exec -T frontend wget -qO- http://127.0.0.1:80/index.html >/dev/null; then
+  docker compose $COMPOSE_FILES logs --tail=40 frontend >&2 || true
+  fail "frontend /index.html failed"
+fi
 ok "frontend /index.html succeeded"
 
-docker compose $COMPOSE_FILES exec -T frontend wget -qO- http://127.0.0.1:80/api/health >/dev/null \
-  || fail "frontend nginx /api/health proxy failed"
+if ! docker compose $COMPOSE_FILES exec -T frontend wget -qO- http://127.0.0.1:80/api/health >/dev/null; then
+  docker compose $COMPOSE_FILES logs --tail=40 frontend >&2 || true
+  fail "frontend nginx /api/health proxy failed"
+fi
 ok "frontend nginx /api/health proxy succeeded"
 
 docker compose $COMPOSE_FILES exec -T db pg_isready -U "${POSTGRES_USER:-sgi}" >/dev/null \

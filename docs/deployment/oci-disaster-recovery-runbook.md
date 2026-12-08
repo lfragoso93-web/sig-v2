@@ -1,13 +1,13 @@
 # SGI v2 OCI Disaster Recovery Runbook
 
-Status: prepared before the VM exists.
+Status: ativo para a implantação em produção na OCI (atualizado em 08/12/2026).
 
 Goal: recover the single-VM deployment without adding paid managed services.
 
 ## 1. Assumptions
 
-- The authoritative source code is Git branch `stable-15jun`.
-- Application data lives in Docker volumes on the VM boot volume.
+- The authoritative production source code is Git branch `main` (`stable-15jun` is development/validation).
+- Application data lives in Docker volumes on the VM boot volume (`COMPOSE_PROJECT_NAME=sig-v2`).
 - Auditable database backup artifacts are kept outside Git.
 - Cloudflare Tunnel token can be recreated if lost.
 - OCI Stack `sgi-prod-a1-01` preserves the VM create configuration.
@@ -44,16 +44,19 @@ NO-GO:
 
 ## 4. App Regression Recovery
 
-If a deploy fails but the VM and data are intact:
+If a deploy fails but the VM and data are intact (normal deploys in `.github/workflows/deploy-oci.yml` already attempt automatic `:previous` image rollback with `PREDEPLOY_BRANCH`/`PREDEPLOY_SHA`; use this only for manual recovery):
 
 ```bash
-cd /opt/sgi-v2
-docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.oci.yml down
+cd /opt/sig-v2 2>/dev/null || cd /opt/sgi-v2
+docker compose -p sig-v2 -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.oci.yml down
+git fetch origin main
 git checkout <previous-good-sha>
 APP_COMMIT_SHA="$(git rev-parse HEAD)"
+sed -i "s/^APP_BRANCH=.*/APP_BRANCH=main/" .env
 sed -i "s/^APP_COMMIT_SHA=.*/APP_COMMIT_SHA=${APP_COMMIT_SHA}/" .env
-docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.oci.yml up -d --build
-sh scripts/oci_smoke_test.sh
+APP_BRANCH=main APP_COMMIT_SHA="${APP_COMMIT_SHA}" docker compose -p sig-v2 -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.oci.yml up -d --build
+COMPOSE_PROJECT_NAME=sig-v2 sh scripts/oci_smoke_test.sh
+docker compose -p sig-v2 -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.oci.yml exec -T backend curl -fsS http://localhost:8000/ready
 ```
 
 Do not delete volumes for an app regression.

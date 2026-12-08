@@ -18,7 +18,7 @@ from app.core.cache import get_redis
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine
 from app.core.limiter import limiter
-from app.core.scheduler import start_scheduler
+from app.core.scheduler import shutdown_scheduler, start_scheduler
 from app.middleware import SecurityHeadersMiddleware
 from app.routers import (
     admin,
@@ -112,8 +112,9 @@ async def lifespan(app: FastAPI):
 
     await _sync_runtime_provider_keys_on_startup()
     start_scheduler()
+    bootstrap_task: asyncio.Task | None = None
     if settings.ENABLE_BOOT_MARKET_SYNC:
-        asyncio.create_task(_run_startup_bootstrap())
+        bootstrap_task = asyncio.create_task(_run_startup_bootstrap())
     else:
         mark_bootstrap_disabled(
             detail="bootstrap automático desabilitado (ENABLE_BOOT_MARKET_SYNC=false)"
@@ -122,8 +123,13 @@ async def lifespan(app: FastAPI):
             "[Bootstrap] bootstrap automático desabilitado "
             "(ENABLE_BOOT_MARKET_SYNC=false)"
         )
-    yield
-    await engine.dispose()
+    try:
+        yield
+    finally:
+        if bootstrap_task is not None and not bootstrap_task.done():
+            bootstrap_task.cancel()
+        shutdown_scheduler()
+        await engine.dispose()
 
 
 _is_production = settings.ENVIRONMENT.strip().lower() == "production"

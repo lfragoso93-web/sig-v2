@@ -8,6 +8,10 @@ from sqlalchemy.orm import relationship
 from app.core.database import Base
 
 
+def _utc_now_naive() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
 class AssetAlias(Base):
     __tablename__ = "asset_aliases"
     __table_args__ = (
@@ -21,6 +25,6 @@ class AssetAlias(Base):
     effective_from = Column(Date, nullable=True)
     effective_to = Column(Date, nullable=True)
     source_provider = Column(String, nullable=False, default="market_data_provider")
-    created_at = Column(DateTime, nullable=False, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=_utc_now_naive)
 
     asset = relationship("Asset")
