@@ -149,7 +149,7 @@ Zone: `lfconsultoria.dpdns.org` (plan: Free Website). Applied and verified via C
 2. `SGI: Block unused HTTP methods` (`block`) — allows only `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `HEAD` on `sgi.lfconsultoria.dpdns.org`.
 3. `SGI: Block malformed auth requests` (`block`) — blocks empty `User-Agent`, `HTTP/1.0`, or methods outside `GET`/`POST`/`OPTIONS` targeting `/api/v1/auth/*`.
 4. `SGI: Challenge high threat score traffic` (`managed_challenge`) — challenges `cf.threat_score gt 10`.
-5. `SGI: Managed Challenge for traffic outside Brazil` (`managed_challenge`) — challenges `ip.src.country ne "BR"` (preserves access when travelling or using VPN without hard-blocking).
+5. `SGI: Managed Challenge for traffic outside Brazil (except GET /api/health)` (`managed_challenge`) — challenges `ip.src.country ne "BR"` except read-only `GET /api/health` (preserves access when travelling or using VPN without hard-blocking while allowing external uptime probes).
 
 ### 9.3 Edge Rate Limiting, Cache Bypass, Bots and Alerts
 
@@ -160,3 +160,4 @@ Zone: `lfconsultoria.dpdns.org` (plan: Free Website). Applied and verified via C
 - **Email Notifications (Free):**
   - `SGI Production Tunnel Health Alert` (`tunnel_health_event` scoped to production tunnel `sgi`);
   - `SGI HTTP DDoS Attack Alert` (`dos_attack_l7`).
+- **External Uptime Monitor (Free):** `.github/workflows/uptime-monitor.yml` probes `GET https://sgi.lfconsultoria.dpdns.org/api/health` every 15 minutes (validating Cloudflare Edge + HSTS + Tunnel + Nginx proxy + FastAPI + PostgreSQL + Redis, with 1 retry after 20s to avoid deploy-swap noise) and automatically opens/comments/closes a GitHub Issue on outage/recovery.

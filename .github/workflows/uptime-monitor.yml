@@ -1,0 +1,195 @@
+name: Production Uptime Monitor
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: production-uptime-monitor
+  cancel-in-progress: false
+
+jobs:
+  check-production-uptime:
+    name: Probe production API health through Cloudflare and Nginx
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Run external health probe and manage incident issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          TARGET_ORIGIN: https://sgi.lfconsultoria.dpdns.org
+          RETRY_DELAY_MS: "20000"
+          REQUEST_TIMEOUT_MS: "15000"
+        with:
+          script: |
+            const origin = process.env.TARGET_ORIGIN;
+            const retryDelayMs = Number(process.env.RETRY_DELAY_MS || 20000);
+            const timeoutMs = Number(process.env.REQUEST_TIMEOUT_MS || 15000);
+            const issueTitle = '[Uptime] Produção indisponível — sgi.lfconsultoria.dpdns.org';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+            async function timedFetch(url) {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), timeoutMs);
+              const started = Date.now();
+              try {
+                const res = await fetch(url, {
+                  method: 'GET',
+                  redirect: 'manual',
+                  signal: controller.signal,
+                  headers: {
+                    'User-Agent': 'SGI-v2-Uptime-Monitor/1.0',
+                    'Accept': 'application/json',
+                  },
+                });
+                const text = await res.text();
+                return {
+                  ok: true,
+                  status: res.status,
+                  latencyMs: Date.now() - started,
+                  headers: res.headers,
+                  text,
+                };
+              } catch (err) {
+                return {
+                  ok: false,
+                  status: 0,
+                  latencyMs: Date.now() - started,
+                  error: err instanceof Error ? err.message : String(err),
+                };
+              } finally {
+                clearTimeout(timer);
+              }
+            }
+
+            async function runProbes() {
+              const failures = [];
+              const health = await timedFetch(`${origin}/api/health`);
+              let healthSummary = 'unavailable';
+
+              if (!health.ok) {
+                failures.push(`API \`/api/health\`: erro de rede (${health.error})`);
+              } else {
+                if (health.status !== 200) {
+                  failures.push(`API \`/api/health\`: HTTP ${health.status} (esperado 200)`);
+                }
+                if (!health.headers.get('strict-transport-security')) {
+                  failures.push('API `/api/health`: header `strict-transport-security` ausente');
+                }
+                if (health.status === 200) {
+                  try {
+                    const data = JSON.parse(health.text);
+                    const pg = data?.checks?.postgres;
+                    const redis = data?.checks?.redis;
+                    healthSummary = `status=${data?.status}, postgres=${pg}, redis=${redis}`;
+                    if (data?.status !== 'ok' || pg !== 'ok' || redis !== 'ok') {
+                      failures.push(`API \`/api/health\`: estado degradado (${healthSummary})`);
+                    }
+                  } catch {
+                    failures.push('API `/api/health`: resposta JSON inválida');
+                  }
+                }
+              }
+
+              return {
+                passed: failures.length === 0,
+                failures,
+                health,
+                healthSummary,
+              };
+            }
+
+            let attempt = 1;
+            let result = await runProbes();
+            if (!result.passed) {
+              core.warning(`Attempt 1 failed (${result.failures.join('; ')}). Retrying in ${retryDelayMs}ms...`);
+              await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+              attempt = 2;
+              result = await runProbes();
+            }
+
+            const nowIso = new Date().toISOString();
+            await core.summary
+              .addHeading('SGI v2 Production Uptime Check')
+              .addTable([
+                [
+                  { data: 'Probe', header: true },
+                  { data: 'HTTP', header: true },
+                  { data: 'Latency', header: true },
+                  { data: 'Detail', header: true },
+                ],
+                [
+                  'GET /api/health',
+                  String(result.health.status),
+                  `${result.health.latencyMs} ms`,
+                  result.health.ok ? result.healthSummary : result.health.error,
+                ],
+              ])
+              .addRaw(`\nChecked at \`${nowIso}\` (attempts: ${attempt}).\n`)
+              .write();
+
+            const openIssues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 50,
+            });
+            const existingIncident = openIssues.data.find((issue) => issue.title === issueTitle);
+
+            if (!result.passed) {
+              const body = [
+                `O monitor externo de uptime detectou indisponibilidade ou degradação em \`${origin}/api/health\` após ${attempt} tentativas:`,
+                '',
+                ...result.failures.map((item) => `- ${item}`),
+                '',
+                `- Horário (UTC): \`${nowIso}\``,
+                `- Latência \`/api/health\`: \`${result.health.latencyMs} ms\` (HTTP \`${result.health.status}\`)`,
+                `- Execução: ${runUrl}`,
+              ].join('\n');
+
+              if (existingIncident) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existingIncident.number,
+                  body,
+                });
+              } else {
+                await github.rest.issues.create({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  title: issueTitle,
+                  body,
+                  labels: ['bug'],
+                });
+              }
+
+              core.setFailed(`Production uptime check failed: ${result.failures.join('; ')}`);
+              return;
+            }
+
+            if (existingIncident) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existingIncident.number,
+                body: [
+                  `Produção recuperada e respondendo normalmente em \`${origin}/api/health\`.`,
+                  '',
+                  `- Horário (UTC): \`${nowIso}\``,
+                  `- \`/api/health\`: HTTP \`${result.health.status}\` (${result.health.latencyMs} ms, \`${result.healthSummary}\`)`,
+                  `- Execução: ${runUrl}`,
+                ].join('\n'),
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existingIncident.number,
+                state: 'closed',
+              });
+            }
