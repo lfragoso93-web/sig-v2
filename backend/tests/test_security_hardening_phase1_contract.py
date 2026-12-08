@@ -37,6 +37,8 @@ def test_oci_compose_enforces_runtime_container_hardening() -> None:
         svc = services[name]
         assert "no-new-privileges:true" in svc["security_opt"]
         assert isinstance(svc["pids_limit"], int) and svc["pids_limit"] > 0
+        assert svc.get("mem_limit"), f"{name} must define mem_limit"
+        assert float(svc.get("cpus", 0)) > 0, f"{name} must define cpus"
 
     for name in ("redis", "backend", "frontend", "cloudflared"):
         svc = services[name]
@@ -58,6 +60,7 @@ def test_oci_compose_enforces_runtime_container_hardening() -> None:
     assert frontend["sysctls"]["net.ipv4.ip_unprivileged_port_start"] == 80
     assert any(entry.startswith("/var/cache/nginx:") for entry in frontend["tmpfs"])
     assert any(entry.startswith("/run:") for entry in frontend["tmpfs"])
+    assert "healthcheck" in frontend
 
     base_compose = _load_yaml("docker-compose.yml")
     assert base_compose["services"]["frontend"]["sysctls"]["net.ipv4.ip_unprivileged_port_start"] == 80
@@ -72,13 +75,16 @@ def test_oci_compose_enforces_runtime_container_hardening() -> None:
 
     cloudflared = services["cloudflared"]
     assert not cloudflared["image"].endswith(":latest")
+    assert cloudflared["depends_on"]["frontend"]["condition"] == "service_healthy"
 
 
 def test_nginx_conf_sets_hsts_and_hardened_csp_on_root_and_index() -> None:
     nginx = (ROOT / "frontend" / "nginx.conf").read_text(encoding="utf-8")
 
-    assert nginx.count('Strict-Transport-Security "max-age=31536000; includeSubDomains"') >= 2
-    assert nginx.count("add_header Content-Security-Policy ") >= 2
+    assert nginx.count('Strict-Transport-Security "max-age=31536000; includeSubDomains"') >= 3
+    assert nginx.count("add_header Content-Security-Policy ") >= 3
+    assert "map $http_x_forwarded_proto $forwarded_proto" in nginx
+    assert "proxy_set_header   X-Forwarded-Proto $forwarded_proto;" in nginx
     assert "'unsafe-eval'" not in nginx
     assert "object-src 'none'" in nginx
     assert "frame-ancestors 'none'" in nginx
@@ -88,7 +94,7 @@ def test_nginx_conf_sets_hsts_and_hardened_csp_on_root_and_index() -> None:
         for line in nginx.splitlines()
         if "add_header Content-Security-Policy " in line
     ]
-    assert len(csp_lines) >= 2
+    assert len(csp_lines) >= 3
     for csp_line in csp_lines:
         directives: dict[str, set[str]] = {}
         policy = csp_line.split('"', 2)[1]
@@ -113,8 +119,10 @@ def test_security_headers_middleware_omits_unsafe_eval_and_hardens_directives() 
         return {"ok": True}
 
     client = TestClient(mini_app)
-    response = client.get("/ping")
+    response = client.get("/ping", headers={"X-Forwarded-Proto": "https"})
     assert response.status_code == 200
+    assert "X-XSS-Protection" not in response.headers
+    assert response.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
     csp = response.headers["Content-Security-Policy"]
     assert "'unsafe-eval'" not in csp
     assert "script-src 'self';" in csp

@@ -163,7 +163,7 @@ class Settings(BaseSettings):
     @field_validator("SECRET_KEY")
     @classmethod
     def validate_secret_key(cls, v: str, info) -> str:
-        environment = info.data.get("ENVIRONMENT", "development")
+        environment = str(info.data.get("ENVIRONMENT", "development")).strip().lower()
         if environment == "production":
             if v == _DEFAULT_SECRET_KEY:
                 raise ValueError("SECRET_KEY deve ser alterada em producao")
@@ -174,7 +174,7 @@ class Settings(BaseSettings):
     @field_validator("SUPERADMIN_PASSWORD")
     @classmethod
     def validate_superadmin_password(cls, v: str, info) -> str:
-        environment = info.data.get("ENVIRONMENT", "development")
+        environment = str(info.data.get("ENVIRONMENT", "development")).strip().lower()
         if environment == "production":
             if v == _DEFAULT_ADMIN_PASSWORD:
                 raise ValueError("SUPERADMIN_PASSWORD deve ser alterada em producao")

@@ -4,6 +4,7 @@ import { createBrowserRouter, RouterProvider, Navigate, Outlet } from 'react-rou
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ThemeProvider } from '@/contexts/ThemeContext'
 import { AuthProvider } from '@/contexts/AuthContext'
+import ErrorBoundary from '@/components/ui/ErrorBoundary'
 import '@/index.css'
 import '@/styles/entry-fixes.css'
 
@@ -13,14 +14,12 @@ import AuthLayout from '@/components/layout/AuthLayout'
 import ProtectedRoute, { OnboardingRoute } from '@/router/ProtectedRoute'
 import { LEGACY_PORTFOLIO_ROUTE_REDIRECTS } from '@/router/portfolioRoutes'
 
-// Critical-path pages (carregamento imediato)
-import LoginPage      from '@/pages/auth/LoginPage'
-import RegisterPage   from '@/pages/auth/RegisterPage'
-import Landing        from '@/pages/Landing'
-import ResumePage     from '@/pages/ResumePage'
-import PatrimonioPage from '@/pages/PatrimonioPage'
-
-// Lazy-loaded pages (code splitting por rota para carregamento inicial rápido)
+// Lazy-loaded pages (code splitting por rota para manter o bundle inicial enxuto)
+const LoginPage                 = lazy(() => import('@/pages/auth/LoginPage'))
+const RegisterPage              = lazy(() => import('@/pages/auth/RegisterPage'))
+const Landing                   = lazy(() => import('@/pages/Landing'))
+const ResumePage                = lazy(() => import('@/pages/ResumePage'))
+const PatrimonioPage            = lazy(() => import('@/pages/PatrimonioPage'))
 const EsqueceuSenha             = lazy(() => import('@/pages/EsqueceuSenha'))
 const GoogleCallbackPage        = lazy(() => import('@/pages/auth/GoogleCallbackPage'))
 const RentabilidadePage         = lazy(() => import('@/pages/RentabilidadePage'))
@@ -55,14 +54,19 @@ function RouteSuspense({ children }: { children: React.ReactNode }) {
   )
 }
 
-// Aplica o tema salvo ANTES do primeiro render para evitar flash
+// Aplica o tema salvo ANTES do primeiro render para evitar flash (fonte única: sig_theme)
 ;(function applyTheme() {
   try {
-    const stored = JSON.parse(localStorage.getItem('sig-app') ?? '{}')
-    const theme = stored?.state?.theme ?? 'dark'
+    let theme = localStorage.getItem('sig_theme')
+    if (theme !== 'dark' && theme !== 'light') {
+      const legacy = JSON.parse(localStorage.getItem('sig-app') ?? '{}')
+      theme = legacy?.state?.theme === 'light' ? 'light' : 'dark'
+    }
     document.documentElement.setAttribute('data-theme', theme)
+    document.documentElement.classList.toggle('dark', theme === 'dark')
   } catch {
     document.documentElement.setAttribute('data-theme', 'dark')
+    document.documentElement.classList.add('dark')
   }
 })()
 
@@ -77,14 +81,16 @@ const queryClient = new QueryClient({
   },
 })
 
-/** Wrapper raiz com todos os providers */
+/** Wrapper raiz com todos os providers e ErrorBoundary global */
 function Providers() {
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <Outlet />
-      </AuthProvider>
-    </ThemeProvider>
+    <ErrorBoundary>
+      <ThemeProvider>
+        <AuthProvider>
+          <Outlet />
+        </AuthProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
   )
 }
 
@@ -93,7 +99,7 @@ const router = createBrowserRouter([
     element: <Providers />,
     children: [
       // Landing pública
-      { path: '/', element: <Landing /> },
+      { path: '/', element: <RouteSuspense><Landing /></RouteSuspense> },
 
       // Auth
       {
@@ -101,8 +107,8 @@ const router = createBrowserRouter([
         element: <AuthLayout />,
         children: [
           { index: true,            element: <Navigate to="login" replace /> },
-          { path: 'login',          element: <LoginPage /> },
-          { path: 'registro',       element: <RegisterPage /> },
+          { path: 'login',          element: <RouteSuspense><LoginPage /></RouteSuspense> },
+          { path: 'registro',       element: <RouteSuspense><RegisterPage /></RouteSuspense> },
           { path: 'esqueceu-senha', element: <RouteSuspense><EsqueceuSenha /></RouteSuspense> },
           { path: 'redefinir-senha', element: <RouteSuspense><EsqueceuSenha /></RouteSuspense> },
           { path: 'google/callback', element: <RouteSuspense><GoogleCallbackPage /></RouteSuspense> },
@@ -124,7 +130,7 @@ const router = createBrowserRouter([
         path: '/carteira',
         element: <ProtectedRoute><AppLayout /></ProtectedRoute>,
         children: [
-          { index: true,           element: <ResumePage /> },
+          { index: true,           element: <RouteSuspense><ResumePage /></RouteSuspense> },
           { path: 'rentabilidade', element: <RouteSuspense><RentabilidadePage /></RouteSuspense> },
           { path: 'transacoes',    element: <RouteSuspense><Transacoes /></RouteSuspense> },
           { path: 'proventos',     element: <RouteSuspense><ProventosPage /></RouteSuspense> },

@@ -1,16 +1,21 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef } from 'react'
 import { Outlet, useLocation, useNavigationType } from 'react-router-dom'
 import { useAppStore } from '@/store/appStore'
 import Sidebar from './Sidebar'
 import Topbar from './Topbar'
 import BottomNav from './BottomNav'
-import AddTransactionModal from '@/components/modals/AddTransactionModal'
 import UpcomingCorporateEventNotice from '@/components/portfolio/UpcomingCorporateEventNotice'
 import ErrorBoundary from '@/components/ui/ErrorBoundary'
 import { findAnchorElement, resolveScrollRestoration } from '@/utils/scrollRestoration'
 
+const AddTransactionModal = lazy(() => import('@/components/modals/AddTransactionModal'))
+
 export default function AppLayout() {
-  const { sidebarOpen, closeSidebar, transactionModal, openTransactionModal, closeTransactionModal } = useAppStore()
+  const sidebarOpen = useAppStore((s) => s.sidebarOpen)
+  const closeSidebar = useAppStore((s) => s.closeSidebar)
+  const transactionModalOpen = useAppStore((s) => s.transactionModal.open)
+  const openTransactionModal = useAppStore((s) => s.openTransactionModal)
+  const closeTransactionModal = useAppStore((s) => s.closeTransactionModal)
   const overlayRef = useRef<HTMLDivElement>(null)
   const mainRef = useRef<HTMLElement>(null)
   const scrollPositions = useRef(new Map<string, number>())
@@ -24,14 +29,14 @@ export default function AppLayout() {
   // Atalho de produtividade global: Alt+N abre o modal de Novo Lançamento
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.altKey && (e.key === 'n' || e.key === 'N') && !transactionModal.open) {
+      if (e.altKey && (e.key === 'n' || e.key === 'N') && !transactionModalOpen) {
         e.preventDefault()
         openTransactionModal()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [openTransactionModal, transactionModal.open])
+  }, [openTransactionModal, transactionModalOpen])
 
   useEffect(() => {
     const el = overlayRef.current
@@ -117,8 +122,10 @@ export default function AppLayout() {
 
       <BottomNav />
 
-      {transactionModal.open && (
-        <AddTransactionModal onClose={closeTransactionModal} />
+      {transactionModalOpen && (
+        <Suspense fallback={null}>
+          <AddTransactionModal onClose={closeTransactionModal} />
+        </Suspense>
       )}
 
       <UpcomingCorporateEventNotice />

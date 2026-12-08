@@ -9,6 +9,7 @@ const BASE_URL = _raw.endsWith('/api/v1') ? _raw.slice(0, -7) : _raw
 
 const api = axios.create({
   baseURL: `${BASE_URL}/api/v1`,
+  timeout: 30_000,
   headers: { 'Content-Type': 'application/json' },
 })
 
@@ -37,7 +38,7 @@ async function tryRefreshAccessToken(): Promise<string | null> {
       .post<{ access_token?: string; refresh_token?: string }>(
         `${BASE_URL}/api/v1/auth/refresh`,
         { refresh_token: refreshToken },
-        { headers: { 'Content-Type': 'application/json' } }
+        { timeout: 15_000, headers: { 'Content-Type': 'application/json' } }
       )
       .then((res) => {
         const nextAccess = res.data?.access_token
@@ -65,7 +66,7 @@ function forceLogoutRedirect() {
   localStorage.removeItem('sig_refresh')
   localStorage.removeItem('sig-auth')
   delete api.defaults.headers.common['Authorization']
-  window.location.replace('/login')
+  window.location.replace('/auth/login')
 }
 
 // Renovação silenciosa em 401 via refresh_token; logout apenas se refresh falhar
