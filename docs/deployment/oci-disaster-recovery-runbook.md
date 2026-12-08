@@ -47,7 +47,7 @@ NO-GO:
 If a deploy fails but the VM and data are intact (normal deploys in `.github/workflows/deploy-oci.yml` already attempt automatic `:previous` image rollback with `PREDEPLOY_BRANCH`/`PREDEPLOY_SHA`; use this only for manual recovery):
 
 ```bash
-cd /opt/sig-v2
+cd /opt/sig-v2 2>/dev/null || cd /opt/sgi-v2
 docker compose -p sig-v2 -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.oci.yml down
 git fetch origin main
 git checkout <previous-good-sha>
