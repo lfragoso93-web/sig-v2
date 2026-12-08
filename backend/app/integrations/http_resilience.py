@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -152,6 +153,7 @@ async def request_with_resilience(
     max_backoff_seconds: float = 4.0,
     retry_statuses: frozenset[int] = DEFAULT_RETRY_STATUSES,
     breaker: ProviderCircuitBreaker | None = None,
+    before_retry: Callable[[], Awaitable[Any]] | None = None,
     **kwargs: Any,
 ) -> httpx.Response:
     """Execute an async HTTP request with bounded retries, backoff, and circuit breaker."""
@@ -163,6 +165,8 @@ async def request_with_resilience(
     last_response: httpx.Response | None = None
 
     for attempt in range(attempts):
+        if attempt > 0 and before_retry is not None:
+            await before_retry()
         try:
             if upper_method == "GET":
                 response = await client.get(url, **kwargs)
@@ -234,6 +238,7 @@ async def resilient_get(
     max_backoff_seconds: float = 4.0,
     retry_statuses: frozenset[int] = DEFAULT_RETRY_STATUSES,
     breaker: ProviderCircuitBreaker | None = None,
+    before_retry: Callable[[], Awaitable[Any]] | None = None,
     **kwargs: Any,
 ) -> httpx.Response:
     """Convenience wrapper around request_with_resilience for HTTP GET."""
@@ -247,5 +252,6 @@ async def resilient_get(
         max_backoff_seconds=max_backoff_seconds,
         retry_statuses=retry_statuses,
         breaker=breaker,
+        before_retry=before_retry,
         **kwargs,
     )

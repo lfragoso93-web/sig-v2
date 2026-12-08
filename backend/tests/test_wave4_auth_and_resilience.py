@@ -207,3 +207,35 @@ async def test_circuit_breaker_opens_on_consecutive_timeouts_and_recovers(monkey
     assert resp.status_code == 200
     assert breaker.snapshot()["slow_provider"]["state"] == "closed"
     assert breaker.snapshot()["slow_provider"]["consecutive_failures"] == 0
+
+
+@pytest.mark.asyncio
+async def test_resilient_get_invokes_before_retry_for_rate_limit_accounting(monkeypatch) -> None:
+    async def _no_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr("app.integrations.http_resilience.asyncio.sleep", _no_sleep)
+
+    req = httpx.Request("GET", "https://example.test/budgeted")
+    client = AsyncMock(spec=httpx.AsyncClient)
+    client.get.side_effect = [
+        httpx.Response(503, request=req),
+        httpx.Response(502, request=req),
+        httpx.Response(200, request=req),
+    ]
+    before_retry = AsyncMock()
+    breaker = ProviderCircuitBreaker(failure_threshold=3, cooldown_seconds=30.0)
+
+    resp = await resilient_get(
+        client,
+        "https://example.test/budgeted",
+        provider="budgeted_provider",
+        max_retries=2,
+        base_backoff_seconds=0.01,
+        breaker=breaker,
+        before_retry=before_retry,
+    )
+
+    assert resp.status_code == 200
+    assert client.get.await_count == 3
+    assert before_retry.await_count == 2
