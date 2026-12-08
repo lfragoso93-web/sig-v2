@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useEscapeKey } from '@/hooks/useEscapeKey'
 import {
   X,
   TrendingUp,
@@ -98,6 +99,7 @@ export default function AssetDetailDrawer({
   onClose,
 }: AssetDetailDrawerProps) {
   const activeTicker = asset?.ticker ?? ticker ?? null
+  useEscapeKey(onClose, Boolean(activeTicker))
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview')
   const [historyDays, setHistoryDays] = useState(90)

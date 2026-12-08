@@ -3,12 +3,14 @@ import { createPortal } from 'react-dom'
 import { X, Briefcase } from 'lucide-react'
 import { useCreatePortfolio } from '@/hooks/usePortfolios'
 import { useAppStore } from '@/store/appStore'
+import { useEscapeKey } from '@/hooks/useEscapeKey'
 
 interface Props {
   onClose: () => void
 }
 
 export default function CreatePortfolioModal({ onClose }: Props) {
+  useEscapeKey(onClose)
   const [name, setName]         = useState('')
   const [desc, setDesc]         = useState('')
   const [error, setError]       = useState('')
@@ -40,6 +42,9 @@ export default function CreatePortfolioModal({ onClose }: Props) {
       onClick={e => { if (e.target === e.currentTarget) onClose() }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Nova Carteira"
         style={{
           width:        '100%', maxWidth: 420,
           background:   'var(--color-surface)',

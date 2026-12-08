@@ -8,7 +8,8 @@ import { usePortfolios } from '@/hooks/usePortfolios'
 import ImportCSVModal from '@/components/modals/ImportCSVModal'
 
 export default function UserMenu() {
-  const { user, logout } = useAuthStore()
+  const user = useAuthStore((s) => s.user)
+  const logout = useAuthStore((s) => s.logout)
   const { data: portfolios = [] } = usePortfolios()
   const selectedPortfolioId = useAppStore(s => s.selectedPortfolioId)
   const navigate = useNavigate()

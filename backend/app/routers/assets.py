@@ -4,7 +4,7 @@ from datetime import date as date_type
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, func, or_, select
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.asset_display_names import format_asset_display_name
 from app.core.database import get_db
 from app.core.deps import get_current_user
+from app.core.limiter import limiter
 from app.models.asset import Asset, AssetType
 from app.models.asset_price import AssetPrice
 from app.models.asset_dividend import AssetDividend
@@ -407,7 +408,9 @@ async def compare_assets(
 
 
 @router.post("/comparison/ai-analysis")
+@limiter.limit("20/minute")
 async def compare_assets_ai_analysis(
+    request: Request,
     payload: AssetComparisonRequest,
     db: AsyncSession = Depends(get_db),
     _=Depends(get_current_user),
@@ -695,7 +698,9 @@ async def get_asset_analysis(
 
 
 @router.post("/analysis/{identifier}/ask")
+@limiter.limit("20/minute")
 async def ask_asset_ai_question(
+    request: Request,
     identifier: str,
     payload: AssetQuestionRequest,
     db: AsyncSession = Depends(get_db),

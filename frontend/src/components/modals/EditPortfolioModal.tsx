@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Briefcase, X } from 'lucide-react'
 import { Portfolio, useUpdatePortfolio } from '@/hooks/usePortfolios'
+import { useEscapeKey } from '@/hooks/useEscapeKey'
 
 interface Props {
   portfolio: Portfolio
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export default function EditPortfolioModal({ portfolio, onClose }: Props) {
+  useEscapeKey(onClose)
   const [name, setName] = useState(portfolio.name)
   const [description, setDescription] = useState(portfolio.description ?? '')
   const [error, setError] = useState('')
@@ -45,7 +47,11 @@ export default function EditPortfolioModal({ portfolio, onClose }: Props) {
       }}
       onClick={event => { if (event.target === event.currentTarget) onClose() }}
     >
-      <div style={{
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Editar carteira"
+        style={{
         width: '100%', maxWidth: 420,
         background: 'var(--color-surface)',
         border: '1px solid oklch(from var(--color-text) l c h / 0.08)',

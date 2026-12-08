@@ -52,6 +52,12 @@ def _crypto_offhours_quote_triggers() -> tuple[CronTrigger, CronTrigger]:
     )
 
 
+def shutdown_scheduler() -> None:
+    """Encerra o APScheduler de forma graciosa no shutdown da aplicacao."""
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
+
+
 def start_scheduler() -> None:
     """Registra sincronizações recorrentes e manutenções locais.
 

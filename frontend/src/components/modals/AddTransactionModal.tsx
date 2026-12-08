@@ -15,6 +15,7 @@ import { useTesouroSearch, TreasuryItem } from '@/hooks/useTesouroSearch'
 import { useTickerSuggest, TickerSuggestion } from '@/hooks/useTickerSuggest'
 import { useTreasuryPrice } from '@/hooks/useTreasuryPrice'
 import { isFixedIncomeProductTaxExempt } from '@/utils/fixedIncomeTaxTreatment'
+import { useEscapeKey } from '@/hooks/useEscapeKey'
 
 interface Props { onClose: () => void }
 
@@ -363,6 +364,7 @@ export function parseNumeric(val: string | number | null | undefined): number {
 }
 
 export default function AddTransactionModal({ onClose }: Props) {
+  useEscapeKey(onClose)
   const selectedPortfolioId                                 = useAppStore(s => s.selectedPortfolioId)
   const prefill                                             = useAppStore(s => s.transactionModal.prefill)
   const { mutateAsync: createAsync, isPending: isCreating } = useCreateTransaction()
