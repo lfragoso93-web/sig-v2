@@ -7,18 +7,30 @@ const _raw = import.meta.env.VITE_API_URL
 
 const BASE_URL = _raw.endsWith('/api/v1') ? _raw.slice(0, -7) : _raw
 
+const DEFAULT_TIMEOUT_MS = 30_000
+const LONG_RUNNING_TIMEOUT_MS = 90_000
+const LONG_RUNNING_ROUTE_RE =
+  /\/(ai-analysis|ask|comparison\/ai-analysis|import|admin\/(bootstrap|backup|dividends\/deduplicate)|rebuild)(\/|$|\?)/
+
 const api = axios.create({
   baseURL: `${BASE_URL}/api/v1`,
-  timeout: 30_000,
+  timeout: DEFAULT_TIMEOUT_MS,
   headers: { 'Content-Type': 'application/json' },
 })
 
-// Injeta token em toda requisição
+// Injeta token e ajusta timeout para rotas longas (IA/LLM com fallback, imports e admin)
 api.interceptors.request.use((config) => {
   const token =
     useAuthStore.getState().token ?? localStorage.getItem('sig_token')
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
+  }
+  if (
+    config.timeout === DEFAULT_TIMEOUT_MS &&
+    typeof config.url === 'string' &&
+    LONG_RUNNING_ROUTE_RE.test(config.url)
+  ) {
+    config.timeout = LONG_RUNNING_TIMEOUT_MS
   }
   return config
 })
