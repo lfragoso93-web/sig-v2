@@ -235,6 +235,7 @@ async def load_portfolio_pending_corporate_fractions(
     events = [
         item
         for ticker, actions in actions_by_ticker.items()
+        if ticker in timelines
         for item in _lifecycle_items(
             ticker=ticker,
             actions=actions,

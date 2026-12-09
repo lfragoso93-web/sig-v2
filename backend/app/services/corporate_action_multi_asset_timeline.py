@@ -414,6 +414,7 @@ def expand_incorporation_movements(
                             )
                         )
                     else:
+                        has_settlement_value = False
                         if (
                             resolution.settlement_gross_amount_brl is not None
                             and not gross_amount_consumed
@@ -421,13 +422,15 @@ def expand_incorporation_movements(
                             gross = Decimal(str(resolution.settlement_gross_amount_brl))
                             unit_price = gross / frac_qty
                             gross_amount_consumed = True
+                            has_settlement_value = True
                         elif resolution.settlement_price is not None:
                             unit_price = Decimal(str(resolution.settlement_price))
                             gross = frac_qty * unit_price
+                            has_settlement_value = True
                         else:
                             unit_price = Decimal(0)
                             gross = Decimal(0)
-                        if gross > 0:
+                        if has_settlement_value:
                             cash_flows_by_ticker[dest_ticker].append(
                                 CanonicalCorporateActionCashFlow(
                                     source_event_id=action.source_event_id,
@@ -459,7 +462,8 @@ def expand_incorporation_movements(
             movements_by_ticker.setdefault(dest_ticker, [])
             metadata_by_ticker.setdefault(dest_ticker, (dest_asset_type, False))
             if credit_qty > 0:
-                movements_by_ticker[dest_ticker].append(
+                movements_by_ticker[dest_ticker].insert(
+                    0,
                     PositionMovement(
                         movement_date=action.event_date,
                         kind=PositionMovementKind.BUY,
@@ -471,7 +475,7 @@ def expand_incorporation_movements(
                         asset_type=dest_asset_type,
                         currency="BRL",
                         corporate_action_event_id=action.source_event_id,
-                    )
+                    ),
                 )
 
     return IncorporationProjectionResult(
