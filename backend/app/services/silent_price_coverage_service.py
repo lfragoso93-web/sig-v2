@@ -2,15 +2,43 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
-from typing import Iterable
+from typing import Any, Iterable
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset_price import AssetPrice
 from app.models.transaction import Transaction
+from app.services.corporate_action_position_reader import (
+    load_global_corporate_actions_by_ticker,
+)
 from app.services.lifecycle_aware_price_service import resolve_asset_ids_by_ticker_and_type
 from app.services.portfolio_snapshot_twr_components import build_open_quote_requirements
+
+_PRE_INCORPORATION_SUSPENSION_MAX_DAYS = 60
+
+
+def _is_in_pre_incorporation_suspension(
+    ticker: str,
+    target_date: date,
+    actions_by_ticker: dict[str, tuple[Any, ...]] | None,
+) -> bool:
+    if not actions_by_ticker:
+        return False
+    upper_ticker = ticker.upper().strip()
+    for action in actions_by_ticker.get(upper_ticker, ()):
+        spec = getattr(action, "incorporation_spec", None)
+        if spec is None:
+            continue
+        if str(spec.get("source_ticker", "")).upper().strip() != upper_ticker:
+            continue
+        ev_date = getattr(action, "event_date", None)
+        if ev_date is None:
+            continue
+        days_until = (ev_date - target_date).days
+        if 0 < days_until <= _PRE_INCORPORATION_SUSPENSION_MAX_DAYS:
+            return True
+    return False
 
 
 async def has_partial_prices_silent(
@@ -20,8 +48,34 @@ async def has_partial_prices_silent(
     *,
     ticker_to_asset_id_cache: dict[str, int] | None = None,
     first_dates_cache: dict[int, date | None] | None = None,
+    actions_cache: dict[str, tuple[Any, ...]] | None = None,
 ) -> bool:
-    requirements = build_open_quote_requirements(transactions, target_date)
+    tx_list = list(transactions)
+    if actions_cache is not None:
+        all_tickers = sorted(
+            {str(tx.ticker).upper().strip() for tx in tx_list if getattr(tx, "ticker", None)}
+        )
+        uncached_tickers = [t for t in all_tickers if t not in actions_cache]
+        if uncached_tickers:
+            loaded = await load_global_corporate_actions_by_ticker(db, uncached_tickers)
+            for t in uncached_tickers:
+                actions_cache[t] = loaded.get(t, ())
+        effective_actions = actions_cache
+    else:
+        all_tickers = sorted(
+            {str(tx.ticker).upper().strip() for tx in tx_list if getattr(tx, "ticker", None)}
+        )
+        effective_actions = (
+            await load_global_corporate_actions_by_ticker(db, all_tickers)
+            if all_tickers
+            else {}
+        )
+
+    requirements = build_open_quote_requirements(
+        tx_list,
+        target_date,
+        actions_by_ticker=effective_actions,
+    )
     if not requirements:
         return False
 
@@ -98,6 +152,12 @@ async def has_partial_prices_silent(
         asset_id = ticker_to_asset_id.get(ticker)
         first_date = first_dates.get(asset_id) if asset_id is not None else None
         if first_date is not None and target_date < first_date:
+            continue
+        if (
+            first_date is not None
+            and first_date <= target_date
+            and _is_in_pre_incorporation_suspension(ticker, target_date, effective_actions)
+        ):
             continue
         return True
     return False

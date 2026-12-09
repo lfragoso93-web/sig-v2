@@ -78,12 +78,48 @@ def _transaction_asset_type(tx: Transaction) -> AssetType:
 def build_open_quote_requirements(
     transactions: Iterable[Transaction],
     target_date: date,
+    *,
+    actions_by_ticker: Mapping[str, Iterable] | None = None,
 ) -> list[tuple[str, AssetType]]:
     """Retorna apenas posições abertas que dependem de cotação de mercado."""
+    tx_list = list(transactions)
+    has_incorporation = bool(
+        actions_by_ticker
+        and any(
+            getattr(action, "incorporation_spec", None) is not None
+            for actions in actions_by_ticker.values()
+            for action in actions
+        )
+    )
+    if has_incorporation and tx_list:
+        from app.services.snapshot_position_projection import (
+            project_transaction_timelines,
+        )
+
+        normalized_actions = {
+            tk: tuple(acts) for tk, acts in (actions_by_ticker or {}).items()
+        }
+        timelines = project_transaction_timelines(
+            transactions=tx_list,
+            actions_by_ticker=normalized_actions,
+            target_date=target_date,
+        )
+        out: list[tuple[str, AssetType]] = []
+        for tk, (proj, asset_type_str, _is_usd) in timelines.items():
+            if proj.quantity <= _ZERO:
+                continue
+            try:
+                at_enum = AssetType(str(asset_type_str).upper())
+            except ValueError:
+                at_enum = AssetType.ACAO
+            if at_enum not in _NON_MARKET_VALUATION_TYPES:
+                out.append((tk, at_enum))
+        return out
+
     quantities: dict[str, Decimal] = defaultdict(lambda: _ZERO)
     asset_types: dict[str, AssetType] = {}
 
-    for tx in transactions:
+    for tx in tx_list:
         if tx.date > target_date:
             break
         ticker = str(tx.ticker).upper().strip()
