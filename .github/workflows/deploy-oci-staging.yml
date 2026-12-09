@@ -58,6 +58,12 @@ jobs:
                 -f docker-compose.staging.yml "$@"
             }
 
+            echo "==> Verificando working tree limpo em ${DEPLOY_DIR}..."
+            if [ -n "$(git status --porcelain)" ]; then
+              echo "[deploy-oci-staging] ERRO: ${DEPLOY_DIR} possui alterações não commitadas; abortando para evitar perda de trabalho." >&2
+              exit 1
+            fi
+
             echo "==> Atualizando branch ${TARGET_BRANCH} em Staging..."
             git fetch origin "${TARGET_BRANCH}"
             git checkout "${TARGET_BRANCH}"

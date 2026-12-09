@@ -63,10 +63,13 @@ commit does not authorize rebuilding that runtime under a different identity.
 Before deployment or readiness changes, route to the `sgi-certification` skill.
 
 OCI Staging (`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`,
-branch `stable-15jun`, `/opt/sig-v2`) is the official development and validation
-environment, running Docker with an isolated replica of the production database
-(`ENVIRONMENT=staging`, `APP_BRANCH=stable-15jun`, `SMTP` disabled). The legacy
-local Windows/Docker development environment is retired.
+branch `stable-15jun`) is the official development and validation environment,
+running Docker with an isolated replica of the production database
+(`ENVIRONMENT=staging`, `APP_BRANCH=stable-15jun`, `SMTP` disabled). Use a
+dedicated development checkout on the Staging host (for example
+`/home/ubuntu/work/sig-v2`) and keep `/opt/sig-v2` reserved for the deployed
+Staging runtime managed by `Deploy to OCI Staging`. The legacy local
+Windows/Docker development environment is retired.
 
 OCI Production (`sgi-prod-a1-01`, `https://sgi.lfconsultoria.dpdns.org`,
 branch `main`) runs production exclusively through the GitHub Actions release
