@@ -202,10 +202,13 @@ async def test_llm_provider_connectivity_probe_handles_missing_and_valid_key(
             async def __aexit__(self, exc_type, exc, tb) -> bool:
                 return False
 
-            async def get(self, url: str, headers=None, params=None):
+            async def post(self, url: str, headers=None, json=None):
                 captured_headers.append(dict(headers or {}))
                 resp = AsyncMock(spec=httpx.Response)
                 resp.status_code = 200
+                resp.json = lambda: {
+                    "candidates": [{"content": {"parts": [{"text": "OK"}]}}]
+                }
                 return resp
 
         monkeypatch.setattr(httpx, "AsyncClient", FakeProbeClient)

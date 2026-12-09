@@ -175,24 +175,25 @@ def project_position_timeline(
                     if item.unit_price_original_currency is not None
                     else None
                 )
-                disposals.append(
-                    CanonicalRealizedDisposal(
-                        transaction_id=item.transaction_id,
-                        ticker=item.ticker,
-                        asset_type=item.asset_type,
-                        disposal_date=item.movement_date,
-                        quantity_requested=item.quantity,
-                        quantity_disposed=sold,
-                        unit_proceeds_brl=item.unit_price,
-                        gross_proceeds_brl=gross_proceeds,
-                        cost_basis_brl=cost_basis,
-                        fees_brl=item.fees,
-                        realized_pnl_brl=disposal_pnl,
-                        currency=item.currency,
-                        gross_proceeds_original_currency=original_proceeds,
-                        applied_event_ids=tuple(applied),
+                if not item.corporate_action_event_id:
+                    disposals.append(
+                        CanonicalRealizedDisposal(
+                            transaction_id=item.transaction_id,
+                            ticker=item.ticker,
+                            asset_type=item.asset_type,
+                            disposal_date=item.movement_date,
+                            quantity_requested=item.quantity,
+                            quantity_disposed=sold,
+                            unit_proceeds_brl=item.unit_price,
+                            gross_proceeds_brl=gross_proceeds,
+                            cost_basis_brl=cost_basis,
+                            fees_brl=item.fees,
+                            realized_pnl_brl=disposal_pnl,
+                            currency=item.currency,
+                            gross_proceeds_original_currency=original_proceeds,
+                            applied_event_ids=tuple(applied),
+                        )
                     )
-                )
                 ratio = sold / quantity
                 total_cost -= total_cost * ratio
                 total_cost_original_currency -= total_cost_original_currency * ratio

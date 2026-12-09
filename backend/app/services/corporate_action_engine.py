@@ -99,15 +99,19 @@ class NormalizedCorporateAction:
     source_event_id: str
     ticker: str
     event_date: date
-    kind: CorporateActionKind
+    kind: CorporateActionKind | ComplexCorporateActionKind
     quantity_factor: Decimal
     raw_payload: dict[str, Any]
     fractional_resolution: FractionalResolution | None = None
     component_bonus: dict[str, Any] | None = None
+    incorporation_spec: dict[str, Any] | None = None
 
     @property
     def automatically_affects_quantity(self) -> bool:
-        return self.kind != CorporateActionKind.SUBSCRIPTION
+        return (
+            isinstance(self.kind, CorporateActionKind)
+            and self.kind != CorporateActionKind.SUBSCRIPTION
+        )
 
 
 def source_payload_hash(action: NormalizedCorporateAction) -> str:

@@ -96,6 +96,9 @@ export function invalidatePortfolioKeys(qc: ReturnType<typeof useQueryClient>, p
   // Análise e IA da carteira
   qc.invalidateQueries({ queryKey: ['portfolio-analysis',   portfolioId] })
   qc.invalidateQueries({ queryKey: ['portfolio-ai-analysis', portfolioId] })
+  qc.invalidateQueries({ queryKey: ['portfolio-class-ai-analysis', portfolioId] })
+  qc.invalidateQueries({ queryKey: ['portfolio-asset-ai-analysis', portfolioId] })
+  qc.invalidateQueries({ queryKey: ['portfolio-irpf-ai-brief', portfolioId] })
   // IRPF e proventos
   qc.invalidateQueries({ queryKey: ['irpf-anos',            portfolioId] })
   qc.invalidateQueries({ queryKey: ['proventos-summary',    portfolioId] })

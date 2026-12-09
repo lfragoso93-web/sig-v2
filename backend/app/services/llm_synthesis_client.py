@@ -12,14 +12,18 @@ Princípios obrigatórios:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import cache_get, cache_set
 from app.core.log_safety import sanitize_log_value
 from app.core.provider_registry import (
     LLM_PROVIDER_IDS,
@@ -63,6 +67,78 @@ def _strip_json_fences(raw: str) -> str:
 
 class LlmSynthesisClient:
     """Orquestra chamadas opcionais ao LLM selecionado pelo SuperAdmin (com fallback)."""
+
+    def __init__(self) -> None:
+        self._telemetry: dict[str, Any] = {
+            "total_calls": 0,
+            "cache_hits": 0,
+            "successes": 0,
+            "fallbacks": 0,
+            "total_latency_ms": 0.0,
+            "errors_by_provider": {},
+            "last_error_by_provider": {},
+            "last_success_provider": None,
+            "last_success_model": None,
+            "last_success_at": None,
+        }
+
+    def get_telemetry_snapshot(self) -> dict[str, Any]:
+        successes = int(self._telemetry["successes"])
+        avg_ms = (
+            round(float(self._telemetry["total_latency_ms"]) / successes, 1)
+            if successes > 0
+            else 0.0
+        )
+        return {
+            "total_calls": int(self._telemetry["total_calls"]),
+            "cache_hits": int(self._telemetry["cache_hits"]),
+            "successes": successes,
+            "fallbacks": int(self._telemetry["fallbacks"]),
+            "avg_latency_ms": avg_ms,
+            "errors_by_provider": dict(self._telemetry["errors_by_provider"]),
+            "last_error_by_provider": dict(self._telemetry["last_error_by_provider"]),
+            "last_success_provider": self._telemetry["last_success_provider"],
+            "last_success_model": self._telemetry["last_success_model"],
+            "last_success_at": self._telemetry["last_success_at"],
+        }
+
+    def _record_error(self, provider_name: str, reason: str) -> None:
+        errors = self._telemetry["errors_by_provider"]
+        errors[provider_name] = int(errors.get(provider_name, 0)) + 1
+        self._telemetry["last_error_by_provider"][provider_name] = reason[:200]
+
+    @staticmethod
+    def _sanitize_history(
+        history: list[dict[str, str]] | None,
+    ) -> list[dict[str, str]]:
+        if not history:
+            return []
+        cleaned: list[dict[str, str]] = []
+        for item in history[-6:]:
+            if not isinstance(item, dict):
+                continue
+            role = str(item.get("role") or "").strip().lower()
+            content = str(item.get("content") or "").strip()
+            if role in {"user", "assistant"} and content:
+                cleaned.append({"role": role, "content": content[:1500]})
+        return cleaned
+
+    @staticmethod
+    def _cache_key(
+        *,
+        provider: str,
+        model: str,
+        context_label: str,
+        system_prompt: str,
+        user_prompt: str,
+        expect_json: bool,
+    ) -> str:
+        digest = hashlib.sha256(
+            f"{provider}|{model}|{context_label}|{expect_json}|{system_prompt}|{user_prompt}".encode(
+                "utf-8"
+            )
+        ).hexdigest()
+        return f"sgi:llm:v1:{digest}"
 
     def _candidate_providers(self) -> list[tuple[ProviderId, str, str]]:
         """Retorna lista ordenada [(ProviderId, api_key, model)] conforme seleção ativa."""
@@ -123,13 +199,43 @@ class LlmSynthesisClient:
         timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
         context_label: str = "sgi-ai",
         db: AsyncSession | None = None,
+        history: list[dict[str, str]] | None = None,
+        cache_ttl_seconds: int = 0,
     ) -> LlmSynthesisResult | None:
         await self._sync_if_possible(db)
         candidates = self._candidate_providers()
         if not candidates:
             return None
 
+        clean_history = self._sanitize_history(history)
+        self._telemetry["total_calls"] += 1
+
+        use_cache = cache_ttl_seconds > 0 and not clean_history
+        if use_cache:
+            primary_pid, _, primary_model = candidates[0]
+            ckey = self._cache_key(
+                provider=primary_pid.value,
+                model=primary_model,
+                context_label=context_label,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                expect_json=expect_json,
+            )
+            try:
+                cached_raw = await cache_get(ckey)
+                if isinstance(cached_raw, dict) and cached_raw.get("text"):
+                    self._telemetry["cache_hits"] += 1
+                    return LlmSynthesisResult(
+                        text=str(cached_raw["text"]),
+                        provider=str(cached_raw.get("provider", primary_pid.value)),
+                        model=str(cached_raw.get("model", primary_model)),
+                        parsed_json=cached_raw.get("parsed_json"),
+                    )
+            except Exception:
+                pass
+
         for pid, api_key, model in candidates:
+            t0 = time.perf_counter()
             if pid == ProviderId.GEMINI:
                 res = await self._call_gemini(
                     api_key=api_key,
@@ -141,6 +247,7 @@ class LlmSynthesisClient:
                     expect_json=expect_json,
                     timeout_seconds=timeout_seconds,
                     context_label=context_label,
+                    history=clean_history,
                 )
             else:
                 res = await self._call_openai_compatible(
@@ -154,11 +261,83 @@ class LlmSynthesisClient:
                     expect_json=expect_json,
                     timeout_seconds=timeout_seconds,
                     context_label=context_label,
+                    history=clean_history,
                 )
             if res is not None:
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                self._telemetry["successes"] += 1
+                self._telemetry["total_latency_ms"] += elapsed_ms
+                self._telemetry["last_success_provider"] = res.provider
+                self._telemetry["last_success_model"] = res.model
+                self._telemetry["last_success_at"] = datetime.now(timezone.utc).isoformat()
+                if use_cache:
+                    ckey = self._cache_key(
+                        provider=res.provider,
+                        model=res.model,
+                        context_label=context_label,
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        expect_json=expect_json,
+                    )
+                    try:
+                        await cache_set(
+                            ckey,
+                            {
+                                "text": res.text,
+                                "provider": res.provider,
+                                "model": res.model,
+                                "parsed_json": res.parsed_json,
+                            },
+                            ttl=cache_ttl_seconds,
+                        )
+                    except Exception:
+                        pass
                 return res
 
+        self._telemetry["fallbacks"] += 1
         return None
+
+    async def probe_provider_model(
+        self,
+        *,
+        provider_id: ProviderId,
+        api_key: str,
+        model: str,
+        timeout_seconds: float = 12.0,
+    ) -> tuple[bool, str]:
+        """Executa probe real de geração mínima para validar chave, modelo e cota."""
+        if provider_id == ProviderId.GEMINI:
+            res = await self._call_gemini(
+                api_key=api_key,
+                model=model,
+                system_prompt="Responda apenas OK.",
+                user_prompt="Teste de conectividade.",
+                max_tokens=16,
+                temperature=0.0,
+                expect_json=False,
+                timeout_seconds=timeout_seconds,
+                context_label="probe",
+                history=[],
+            )
+        else:
+            res = await self._call_openai_compatible(
+                provider_id=provider_id,
+                api_key=api_key,
+                model=model,
+                system_prompt="Responda apenas OK.",
+                user_prompt="Teste de conectividade.",
+                max_tokens=16,
+                temperature=0.0,
+                expect_json=False,
+                timeout_seconds=timeout_seconds,
+                context_label="probe",
+                history=[],
+            )
+        if res is not None and res.text:
+            return True, f"Modelo '{model}' respondeu com sucesso."
+        last_err = self._telemetry["last_error_by_provider"].get(provider_id.value)
+        detail = f" ({last_err})" if last_err else ""
+        return False, f"Falha ao gerar resposta com o modelo '{model}'{detail}."
 
     async def _call_gemini(
         self,
@@ -172,6 +351,7 @@ class LlmSynthesisClient:
         expect_json: bool,
         timeout_seconds: float,
         context_label: str,
+        history: list[dict[str, str]] | None = None,
     ) -> LlmSynthesisResult | None:
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -184,9 +364,15 @@ class LlmSynthesisClient:
         if expect_json:
             gen_config["responseMimeType"] = "application/json"
 
+        contents: list[dict[str, Any]] = []
+        for turn in history or []:
+            gemini_role = "model" if turn["role"] == "assistant" else "user"
+            contents.append({"role": gemini_role, "parts": [{"text": turn["content"]}]})
+        contents.append({"role": "user", "parts": [{"text": user_prompt}]})
+
         payload: dict[str, Any] = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "contents": contents,
             "generationConfig": gen_config,
         }
         try:
@@ -197,6 +383,7 @@ class LlmSynthesisClient:
                     json=payload,
                 )
             if resp.status_code != 200:
+                self._record_error(ProviderId.GEMINI.value, f"HTTP {resp.status_code}")
                 logger.debug(
                     "[llm_synthesis] Gemini HTTP %s for %s",
                     resp.status_code,
@@ -245,16 +432,19 @@ class LlmSynthesisClient:
         expect_json: bool,
         timeout_seconds: float,
         context_label: str,
+        history: list[dict[str, str]] | None = None,
     ) -> LlmSynthesisResult | None:
         url = _OPENAI_COMPAT_URLS.get(provider_id)
         if not url:
             return None
+        messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        for turn in history or []:
+            messages.append({"role": turn["role"], "content": turn["content"]})
+        messages.append({"role": "user", "content": user_prompt})
+
         body: dict[str, Any] = {
             "model": model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
+            "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
@@ -270,6 +460,7 @@ class LlmSynthesisClient:
             async with httpx.AsyncClient(timeout=timeout_seconds) as client:
                 resp = await client.post(url, headers=headers, json=body)
             if resp.status_code != 200:
+                self._record_error(provider_id.value, f"HTTP {resp.status_code}")
                 logger.debug(
                     "[llm_synthesis] %s HTTP %s for %s",
                     provider_id.value,

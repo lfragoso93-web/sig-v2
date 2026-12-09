@@ -30,6 +30,8 @@ class CorporateEventType(str, enum.Enum):
     BONIFICACAO = "BONIFICACAO"
     SUBSCRICAO = "SUBSCRICAO"
     TICKER_CHANGE = "TICKER_CHANGE"
+    INCORPORACAO = "INCORPORACAO"
+    CISAO = "CISAO"
 
 
 class CorporateEventStatus(str, enum.Enum):

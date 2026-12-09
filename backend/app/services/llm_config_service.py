@@ -149,10 +149,13 @@ class LlmConfigService:
             )
 
         effective_provider = _resolve_effective_provider(active_provider, items)
+        from app.services.llm_synthesis_client import llm_synthesis_client
+
         return LlmConfigResponse(
             active_provider=active_provider,
             effective_provider=effective_provider,
             providers=items,
+            telemetry=llm_synthesis_client.get_telemetry_snapshot(),
         )
 
     @staticmethod

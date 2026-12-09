@@ -933,6 +933,51 @@ def adapt_b3_rows_to_canonical(
 
     canonical_rows = adjusted_canonical_rows
 
+    # Regra preventiva contra corrupção de preço médio em incorporações/conversões:
+    # Detecta compras simbólicas (<= R$ 0,01) vindas de 'Atualização' acompanhadas de
+    # baixa/resgate total de outro ativo na mesma janela (+/- 15 dias) e emite alerta explícito.
+    symbolic_atualizacoes = [
+        row
+        for row in canonical_rows
+        if row.get("operation") == "buy"
+        and float(row.get("price") or 0.0) <= 0.01 + 1e-9
+        and "Atualização" in str(row.get("notes") or "")
+    ]
+    if symbolic_atualizacoes:
+        full_exits = [
+            row
+            for row in canonical_rows
+            if row.get("operation") == "sell"
+            and running_balances.get(str(row.get("ticker") or ""), 1.0) <= 1e-7
+        ]
+        for sym in symbolic_atualizacoes:
+            sym_ticker = str(sym.get("ticker") or "")
+            sym_date_str = str(sym.get("date") or "")
+            try:
+                sym_dt = datetime.strptime(sym_date_str, "%Y-%m-%d").date()
+            except ValueError:
+                continue
+            suspected_sources: list[str] = []
+            for ex in full_exits:
+                ex_ticker = str(ex.get("ticker") or "")
+                if not ex_ticker or ex_ticker == sym_ticker:
+                    continue
+                try:
+                    ex_dt = datetime.strptime(str(ex.get("date") or ""), "%Y-%m-%d").date()
+                except ValueError:
+                    continue
+                if abs((ex_dt - sym_dt).days) <= 15 and ex_ticker not in suspected_sources:
+                    suspected_sources.append(ex_ticker)
+            if suspected_sources:
+                sources_label = ", ".join(sorted(suspected_sources))
+                advisories.append(
+                    f"ALERTA DE INCORPORAÇÃO / PREÇO MÉDIO ({sources_label} -> {sym_ticker} em {sym_date_str}): "
+                    f"detectada entrada de {sym_ticker} via 'Atualização' com preço simbólico de R$ 0,01 "
+                    f"próxima à baixa total de {sources_label}. Para evitar distorção no preço médio e "
+                    "no resultado realizado, cadastre/reconcilie o evento corporativo canônico de "
+                    "INCORPORACAO e remova os lançamentos sintéticos duplicados da importação B3."
+                )
+
     # Gerar CSV canônico
     output = io.StringIO(newline="")
     writer = csv.DictWriter(
