@@ -23,6 +23,7 @@ from app.services.position_timeline_projection import (
 )
 from app.services.corporate_action_multi_asset_timeline import (
     expand_component_bonus_movements,
+    expand_incorporation_movements,
 )
 
 _USD_ASSET_TYPES = {"STOCK", "ETF_INTERNACIONAL"}
@@ -102,6 +103,13 @@ def project_transaction_timelines(
         )
         metadata[ticker] = (asset_type, is_usd)
 
+    incorporation_result = expand_incorporation_movements(
+        movements_by_ticker=movements_by_ticker,
+        metadata_by_ticker=metadata,
+        actions_by_ticker=actions_by_ticker,
+        target_date=target_date,
+    )
+
     bonus_cash_rights = expand_component_bonus_movements(
         movements_by_ticker=movements_by_ticker,
         metadata_by_ticker=metadata,
@@ -114,13 +122,27 @@ def project_transaction_timelines(
         ticker_actions = tuple(
             action
             for action in actions_by_ticker.get(ticker, ())
-            if action.component_bonus is None
+            if action.component_bonus is None and action.incorporation_spec is None
         )
         result = project_position_timeline(
             movements=movements,
             actions=ticker_actions,
             through_date=target_date,
         )
+        incorp_flows = incorporation_result.cash_flows_by_ticker.get(ticker, ())
+        incorp_pending = incorporation_result.pending_fractions_by_ticker.get(ticker, ())
+        if incorp_flows or incorp_pending:
+            extra_incorp_pnl = sum(
+                (flow.realized_pnl_brl for flow in incorp_flows), Decimal(0)
+            )
+            result = replace(
+                result,
+                realized_pnl=result.realized_pnl + extra_incorp_pnl,
+                corporate_action_cash_flows=result.corporate_action_cash_flows + incorp_flows,
+                pending_corporate_action_fractions=(
+                    result.pending_corporate_action_fractions + incorp_pending
+                ),
+            )
         if ticker in bonus_cash_rights:
             ticker_rights = list(bonus_cash_rights[ticker])
             confirmed_flows: list[CanonicalCorporateActionCashFlow] = []

@@ -91,9 +91,16 @@ api.interceptors.response.use(
       url.includes('/auth/login') ||
       url.includes('/auth/register') ||
       url.includes('/auth/refresh') ||
-      url.includes('/auth/mfa/verify')
+      url.includes('/auth/mfa/verify') ||
+      url.includes('/public/')
 
-    if (err.response?.status === 401 && !isAuthBypassRoute && originalConfig) {
+    const currentPath = typeof window !== 'undefined' ? window.location.pathname : ''
+    const isPublicPage =
+      currentPath === '/' ||
+      currentPath.startsWith('/ativos') ||
+      currentPath.startsWith('/auth')
+
+    if (err.response?.status === 401 && !isAuthBypassRoute && !isPublicPage && originalConfig) {
       if (!originalConfig._retry) {
         originalConfig._retry = true
         const newAccessToken = await tryRefreshAccessToken()

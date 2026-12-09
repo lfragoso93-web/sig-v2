@@ -27,6 +27,7 @@ from app.services.canonical_dividend_entitlement_reader import (
 from app.services.class_target_service import get_targets_map
 from app.services.corporate_action_multi_asset_timeline import (
     expand_component_bonus_movements,
+    expand_incorporation_movements,
 )
 from app.services.corporate_action_position_reader import (
     load_global_corporate_actions_by_ticker,
@@ -272,6 +273,27 @@ async def calc_raw_positions(
         )
 
     if any(
+        getattr(action, "incorporation_spec", None) is not None
+        for actions in actions_by_ticker.values()
+        for action in actions
+    ):
+        incorp_meta = {
+            ticker: (meta["asset_type"], meta["is_usd"])
+            for ticker, meta in metadata_by_ticker.items()
+        }
+        expand_incorporation_movements(
+            movements_by_ticker=movements_by_ticker,
+            metadata_by_ticker=incorp_meta,
+            actions_by_ticker=actions_by_ticker,
+            target_date=DateType.max,
+        )
+        for ticker, (inc_type, inc_is_usd) in incorp_meta.items():
+            metadata_by_ticker.setdefault(
+                ticker,
+                {"asset_type": inc_type, "is_usd": inc_is_usd},
+            )
+
+    if any(
         getattr(action, "component_bonus", None) is not None
         for actions in actions_by_ticker.values()
         for action in actions
@@ -298,6 +320,7 @@ async def calc_raw_positions(
             action
             for action in actions_by_ticker.get(ticker, ())
             if getattr(action, "component_bonus", None) is None
+            and getattr(action, "incorporation_spec", None) is None
         )
         projection = project_position_timeline(
             movements=movements_by_ticker[ticker],

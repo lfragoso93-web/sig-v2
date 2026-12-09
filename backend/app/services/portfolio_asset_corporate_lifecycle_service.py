@@ -58,6 +58,30 @@ def _lifecycle_items(
         pending_fraction = pending_fraction_by_event.get(action.source_event_id)
         if pending_only and pending_fraction is None:
             continue
+        incorp_spec = getattr(action, "incorporation_spec", None)
+        if incorp_spec is not None:
+            src_ticker = str(incorp_spec.get("source_ticker", ""))
+            dest_tickers = ", ".join(
+                str(leg.get("destination_ticker", ""))
+                for leg in incorp_spec.get("legs", ())
+            )
+            base_incorp_msg = (
+                f"Incorporação de {src_ticker} em {dest_tickers} "
+                f"(fator {action.quantity_factor})."
+            )
+            if cash_flow:
+                msg = f"{base_incorp_msg} Fração vendida e valor creditado ao usuário."
+            elif pending_fraction:
+                msg = f"{base_incorp_msg} Fração pendente de liquidação; valor ainda não confirmado."
+            else:
+                msg = base_incorp_msg
+        elif cash_flow:
+            msg = "Fração vendida e valor creditado ao usuário."
+        elif pending_fraction:
+            msg = "Fração pendente de liquidação; valor ainda não confirmado."
+        else:
+            msg = None
+
         lifecycle.append(
             {
                 "source_event_id": action.source_event_id,
@@ -94,15 +118,7 @@ def _lifecycle_items(
                 "cash_treatment": (
                     cash_flow.cash_treatment if cash_flow else None
                 ),
-                "message": (
-                    "Fração vendida e valor creditado ao usuário."
-                    if cash_flow
-                    else (
-                        "Fração pendente de liquidação; valor ainda não confirmado."
-                        if pending_fraction
-                        else None
-                    )
-                ),
+                "message": msg,
             }
         )
     return lifecycle
@@ -127,11 +143,33 @@ async def load_portfolio_asset_corporate_lifecycle(
     if not normalized_ticker:
         raise ValueError("ticker e obrigatorio")
 
+    actions_by_ticker = await load_global_corporate_actions_by_ticker(
+        db,
+        [normalized_ticker],
+    )
+    related_tickers = {normalized_ticker}
+    for action in actions_by_ticker.get(normalized_ticker, ()):
+        incorp_spec = getattr(action, "incorporation_spec", None)
+        if incorp_spec is not None:
+            src_t = str(incorp_spec.get("source_ticker", "")).strip().upper()
+            if src_t:
+                related_tickers.add(src_t)
+            for leg in incorp_spec.get("legs", ()):
+                dst_t = str(leg.get("destination_ticker", "")).strip().upper()
+                if dst_t:
+                    related_tickers.add(dst_t)
+
+    if len(related_tickers) > 1:
+        actions_by_ticker = await load_global_corporate_actions_by_ticker(
+            db,
+            sorted(related_tickers),
+        )
+
     result = await db.execute(
         select(Transaction)
         .where(
             Transaction.portfolio_id == portfolio_id,
-            func.upper(func.trim(Transaction.ticker)) == normalized_ticker,
+            func.upper(func.trim(Transaction.ticker)).in_(sorted(related_tickers)),
         )
         .order_by(Transaction.date.asc(), Transaction.id.asc())
     )
@@ -139,10 +177,6 @@ async def load_portfolio_asset_corporate_lifecycle(
     if not transactions:
         return []
 
-    actions_by_ticker = await load_global_corporate_actions_by_ticker(
-        db,
-        [normalized_ticker],
-    )
     actions_by_ticker = await apply_portfolio_corporate_fraction_settlements(
         db,
         portfolio_id=portfolio_id,
@@ -154,6 +188,8 @@ async def load_portfolio_asset_corporate_lifecycle(
         actions_by_ticker=actions_by_ticker,
         target_date=clock.today(),
     )
+    if normalized_ticker not in timelines:
+        return []
     projection = timelines[normalized_ticker][0]
     return _lifecycle_items(
         ticker=normalized_ticker,
@@ -199,6 +235,7 @@ async def load_portfolio_pending_corporate_fractions(
     events = [
         item
         for ticker, actions in actions_by_ticker.items()
+        if ticker in timelines
         for item in _lifecycle_items(
             ticker=ticker,
             actions=actions,

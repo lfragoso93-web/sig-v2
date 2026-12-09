@@ -7,15 +7,16 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
-from app.models.corporate_event import CorporateEvent
+from app.models.corporate_event import CorporateEvent, CorporateEventDestinationLeg
 from app.models.corporate_event_reconciliation_evidence import (
     CorporateEventReconciliationEvidence,
 )
 from app.services.corporate_action_engine import (
+    ComplexCorporateActionKind,
     CorporateActionKind,
     NormalizedCorporateAction,
 )
@@ -310,6 +311,75 @@ def _fractional_resolution(
     )
 
 
+def _incorporation_projection_spec(
+    event: CorporateEvent,
+    evidence: CorporateEventReconciliationEvidence | None,
+    legs: list[CorporateEventDestinationLeg],
+    asset_types_by_ticker: dict[str, str],
+) -> dict[str, Any] | None:
+    """Fail-closed gate for non-cash INCORPORACAO multi-leg events."""
+
+    if _normalized_text(event.event_type).upper() != ComplexCorporateActionKind.INCORPORATION.value:
+        return None
+    if not _is_projection_eligible(event):
+        return None
+    if event.effective_date is None:
+        return None
+    if evidence is None or _normalized_text(evidence.decision).upper() != _MATCHED_RECONCILIATION_STATUS:
+        return None
+    if event.source_quantity_factor is None or event.source_cost_allocation is None:
+        return None
+    source_qty_factor = Decimal(str(event.source_quantity_factor))
+    source_cost_alloc = Decimal(str(event.source_cost_allocation))
+    if source_qty_factor != Decimal(0) or source_cost_alloc != Decimal(0):
+        return None
+    source_isin = _normalized_text(event.isin_code).upper()
+    if len(source_isin) != 12:
+        return None
+    if not legs:
+        return None
+
+    normalized_legs: list[dict[str, Any]] = []
+    seen_isins: set[str] = set()
+    total_alloc = source_cost_alloc
+    for leg in sorted(legs, key=lambda item: _normalized_text(item.destination_isin_code).upper()):
+        dest_isin = _normalized_text(leg.destination_isin_code).upper()
+        dest_ticker = _normalized_text(leg.destination_ticker).upper()
+        evidence_ref = _normalized_text(leg.evidence_reference)
+        if len(dest_isin) != 12 or dest_isin == source_isin or dest_isin in seen_isins:
+            return None
+        if not dest_ticker or not evidence_ref:
+            return None
+        qty_factor = Decimal(str(leg.quantity_factor))
+        cost_alloc = Decimal(str(leg.cost_allocation))
+        if qty_factor <= 0 or cost_alloc < 0 or cost_alloc > 1:
+            return None
+        seen_isins.add(dest_isin)
+        total_alloc += cost_alloc
+        normalized_legs.append(
+            {
+                "destination_ticker": dest_ticker,
+                "destination_isin": dest_isin,
+                "destination_asset_type": asset_types_by_ticker.get(dest_ticker, "FII"),
+                "quantity_factor": str(qty_factor),
+                "cost_allocation": str(cost_alloc),
+                "evidence_reference": evidence_ref,
+            }
+        )
+
+    if total_alloc != Decimal(1):
+        return None
+
+    return {
+        "source_ticker": _normalized_text(event.ticker).upper(),
+        "source_isin": source_isin,
+        "source_quantity_factor": str(source_qty_factor),
+        "source_cost_allocation": str(source_cost_alloc),
+        "record_date": event.record_date.isoformat() if event.record_date else None,
+        "legs": tuple(normalized_legs),
+    }
+
+
 async def load_global_corporate_actions_by_ticker(
     db: AsyncSession,
     tickers: list[str],
@@ -327,6 +397,15 @@ async def load_global_corporate_actions_by_ticker(
     if not normalized_tickers:
         return {}
 
+    leg_event_ids_subquery = (
+        select(CorporateEventDestinationLeg.corporate_event_id)
+        .where(
+            func.upper(func.trim(CorporateEventDestinationLeg.destination_ticker)).in_(
+                normalized_tickers
+            )
+        )
+    )
+
     result = await db.execute(
         select(
             CorporateEvent,
@@ -338,12 +417,73 @@ async def load_global_corporate_actions_by_ticker(
             == CorporateEvent.id,
         )
         .where(
-            CorporateEvent.ticker.in_(normalized_tickers),
             CorporateEvent.portfolio_id.is_(None),
+            or_(
+                CorporateEvent.ticker.in_(normalized_tickers),
+                CorporateEvent.destination_ticker.in_(normalized_tickers),
+                CorporateEvent.id.in_(leg_event_ids_subquery),
+            ),
         )
     )
 
     rows = result.all()
+    incorporation_event_ids = [
+        int(event.id)
+        for event, _ in rows
+        if _normalized_text(event.event_type).upper()
+        == ComplexCorporateActionKind.INCORPORATION.value
+    ]
+    legs_by_event_id: dict[int, list[CorporateEventDestinationLeg]] = {}
+    leg_tickers: set[str] = set()
+    if incorporation_event_ids:
+        legs_result = await db.execute(
+            select(CorporateEventDestinationLeg).where(
+                CorporateEventDestinationLeg.corporate_event_id.in_(
+                    incorporation_event_ids
+                )
+            )
+        )
+        for leg in legs_result.scalars().all():
+            legs_by_event_id.setdefault(int(leg.corporate_event_id), []).append(leg)
+            dest_t = _normalized_text(leg.destination_ticker).upper()
+            if dest_t:
+                leg_tickers.add(dest_t)
+
+    asset_types_by_ticker: dict[str, str] = {}
+    if leg_tickers:
+        discovered_dest_tickers = sorted(leg_tickers - set(normalized_tickers))
+        if discovered_dest_tickers:
+            followup_result = await db.execute(
+                select(
+                    CorporateEvent,
+                    CorporateEventReconciliationEvidence,
+                )
+                .outerjoin(
+                    CorporateEventReconciliationEvidence,
+                    CorporateEventReconciliationEvidence.corporate_event_id
+                    == CorporateEvent.id,
+                )
+                .where(
+                    CorporateEvent.portfolio_id.is_(None),
+                    CorporateEvent.ticker.in_(discovered_dest_tickers),
+                )
+            )
+            existing_ids = {int(ev.id) for ev, _ in rows}
+            for ev, evid in followup_result.all():
+                if int(ev.id) not in existing_ids:
+                    rows.append((ev, evid))
+                    existing_ids.add(int(ev.id))
+
+        leg_assets_result = await db.execute(
+            select(Asset.ticker, Asset.asset_type).where(
+                func.upper(func.trim(Asset.ticker)).in_(leg_tickers)
+            )
+        )
+        for asset_ticker, asset_type in leg_assets_result.all():
+            asset_types_by_ticker[str(asset_ticker).strip().upper()] = (
+                _normalized_text(asset_type).upper()
+            )
+
     configured: dict[int, dict[str, Any]] = {}
     identity_tickers: set[str] = set()
     for event, evidence in rows:
@@ -371,14 +511,54 @@ async def load_global_corporate_actions_by_ticker(
             ] = str(asset.isin_code or "").strip().upper() or None
 
     actions: dict[str, list[NormalizedCorporateAction]] = {}
+    seen_event_ticker_pairs: set[tuple[str, str]] = set()
     for event, evidence in rows:
         if not _is_projection_eligible(event):
+            continue
+
+        event_type_upper = _normalized_text(event.event_type).upper()
+        if event_type_upper == ComplexCorporateActionKind.INCORPORATION.value:
+            incorp_spec = _incorporation_projection_spec(
+                event,
+                evidence,
+                legs_by_event_id.get(int(event.id), []),
+                asset_types_by_ticker,
+            )
+            if incorp_spec is None:
+                continue
+            try:
+                frac_res = _fractional_resolution(event, evidence)
+            except ValueError:
+                continue
+            source, source_event_id = _source_identity(event)
+            source_ticker = incorp_spec["source_ticker"]
+            first_leg_factor = Decimal(incorp_spec["legs"][0]["quantity_factor"])
+            normalized_incorp = NormalizedCorporateAction(
+                source=source,
+                source_event_id=source_event_id,
+                ticker=source_ticker,
+                event_date=_effective_date(event),
+                kind=ComplexCorporateActionKind.INCORPORATION,
+                quantity_factor=first_leg_factor,
+                raw_payload=_raw_payload(event),
+                fractional_resolution=frac_res,
+                incorporation_spec=incorp_spec,
+            )
+            target_tickers = [source_ticker] + [
+                leg["destination_ticker"] for leg in incorp_spec["legs"]
+            ]
+            for target_ticker in target_tickers:
+                pair = (target_ticker, source_event_id)
+                if pair in seen_event_ticker_pairs:
+                    continue
+                seen_event_ticker_pairs.add(pair)
+                actions.setdefault(target_ticker, []).append(normalized_incorp)
             continue
 
         component_bonus = configured.get(int(event.id))
         if (
             _normalized_text(event.ticker).upper() == "KLBN11"
-            and _normalized_text(event.event_type).upper() == "BONIFICACAO"
+            and event_type_upper == "BONIFICACAO"
             and component_bonus is None
         ):
             # Never send a KLBN11 bonus through the homogeneous ticker factor.
@@ -410,12 +590,16 @@ async def load_global_corporate_actions_by_ticker(
             ):
                 continue
 
-        kind = _SUPPORTED_KINDS.get(str(event.event_type).upper())
+        kind = _SUPPORTED_KINDS.get(event_type_upper)
         if kind is None:
             continue
 
         source, source_event_id = _source_identity(event)
         ticker = str(event.ticker).strip().upper()
+        pair = (ticker, source_event_id)
+        if pair in seen_event_ticker_pairs:
+            continue
+        seen_event_ticker_pairs.add(pair)
         actions.setdefault(ticker, []).append(
             NormalizedCorporateAction(
                 source=source,
@@ -437,9 +621,9 @@ async def load_global_corporate_actions_by_ticker(
     return {
         ticker: tuple(
             sorted(
-                rows,
+                rows_list,
                 key=lambda item: (item.event_date, item.source_event_id),
             )
         )
-        for ticker, rows in actions.items()
+        for ticker, rows_list in actions.items()
     }

@@ -25,6 +25,7 @@ from app.schemas.portfolio_ai_analysis import (
     PortfolioAssetPositionSummary,
     PortfolioClassAiAnalysisResponse,
     PortfolioClassAssetSnapshot,
+    PortfolioIrpfAiBriefResponse,
 )
 from app.schemas.portfolio_analysis import (
     ClassAnalysisDetail,
@@ -1541,6 +1542,52 @@ class PortfolioAiAnalysisService:
         impact_summary = await self.explainer.explain_simulation(
             analysis, amount, allocations, strategy=strategy, suggested_assets=suggested_assets
         )
+        sim_provider = getattr(self.explainer, "provider_name", "sgi-audit-explainer-v1")
+        sim_model = getattr(self.explainer, "model_name", "deterministic-rule-engine")
+        sim_is_det = True
+
+        if await llm_synthesis_client.is_configured_for_db(self.db):
+            llm_sim = await llm_synthesis_client.synthesize_text(
+                db=self.db,
+                system_prompt=(
+                    "Você é o Assistente de Rebalanceamento do SGI v2. Em Português do Brasil, "
+                    "escreva um resumo executivo curto (máximo 4 linhas) explicando os trade-offs "
+                    "do aporte simulado abaixo usando EXCLUSIVAMENTE os números fornecidos."
+                ),
+                user_prompt=json.dumps(
+                    {
+                        "strategy": strategy,
+                        "contribution_amount_brl": amount,
+                        "current_total_brl": round(current_total, 2),
+                        "projected_total_brl": round(projected_total, 2),
+                        "allocations": [
+                            {
+                                "label": a.label,
+                                "suggested_amount_brl": a.suggested_amount,
+                                "weight_before_pct": a.current_weight_pct,
+                                "weight_after_pct": a.projected_weight_pct,
+                                "target_pct": a.target_weight_pct,
+                            }
+                            for a in allocations[:8]
+                        ],
+                        "suggested_assets": [
+                            {"ticker": s.ticker, "amount_brl": s.suggested_amount}
+                            for s in suggested_assets[:8]
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                max_tokens=260,
+                expect_json=False,
+                context_label=f"sim:{portfolio_id}",
+                cache_ttl_seconds=300,
+            )
+            if llm_sim and llm_sim.text:
+                impact_summary = llm_sim.text
+                sim_provider = llm_sim.provider
+                sim_model = llm_sim.model
+                sim_is_det = False
+
         elapsed = (time.perf_counter() - start_time) * 1000
 
         return ContributionSimulationResponse(
@@ -1553,15 +1600,19 @@ class PortfolioAiAnalysisService:
             suggested_assets=suggested_assets,
             overall_impact_summary=impact_summary,
             metadata=AiExplanationMetadata(
-                provider=getattr(self.explainer, "provider_name", "sgi-audit-explainer-v1"),
-                model=getattr(self.explainer, "model_name", "deterministic-rule-engine"),
-                is_mock_or_deterministic=True,
+                provider=sim_provider,
+                model=sim_model,
+                is_mock_or_deterministic=sim_is_det,
                 execution_time_ms=round(elapsed, 2),
             ),
         )
 
     async def answer_ai_question(
-        self, portfolio_id: int, user_id: int, question: str
+        self,
+        portfolio_id: int,
+        user_id: int,
+        question: str,
+        history: list[dict[str, str]] | None = None,
     ) -> AiQuestionResponse:
         start_time = time.perf_counter()
         analysis = await self.analysis_service.get_portfolio_analysis(portfolio_id, user_id)
@@ -1616,6 +1667,7 @@ class PortfolioAiAnalysisService:
                 max_tokens=550,
                 expect_json=False,
                 context_label=f"qa:{portfolio_id}",
+                history=history,
             )
             if llm_res and llm_res.text:
                 ans = llm_res.text
@@ -1629,6 +1681,110 @@ class PortfolioAiAnalysisService:
             question=question,
             answer=ans,
             key_metrics_referenced=referenced_metrics,
+            metadata=AiExplanationMetadata(
+                provider=provider,
+                model=model,
+                is_mock_or_deterministic=is_det,
+                execution_time_ms=round(elapsed, 2),
+            ),
+        )
+
+    async def generate_irpf_ai_brief(
+        self, portfolio_id: int, user_id: int, ano: int
+    ) -> PortfolioIrpfAiBriefResponse:
+        """Gera guia explicativo em linguagem simples sobre o relatório IRPF já calculado."""
+        start_time = time.perf_counter()
+        from app.services.irpf_report_service import generate_irpf_report
+
+        report = await generate_irpf_report(self.db, portfolio_id, user_id, ano)
+        bens = getattr(report, "bens_direitos", None) or (report.get("bens_direitos", []) if isinstance(report, dict) else [])
+        rv = getattr(report, "ganhos_mensais", None) or (report.get("ganhos_mensais", []) if isinstance(report, dict) else [])
+        isentos = getattr(report, "dividendos", None) or (report.get("dividendos", []) if isinstance(report, dict) else [])
+        exclusivos = getattr(report, "jcp", None) or (report.get("jcp", []) if isinstance(report, dict) else [])
+
+        total_darf = 0.0
+        darf_months: list[str] = []
+        for item in rv or []:
+            darf_val = float(_get_field(item, "ir_a_recolher", 0.0) or 0.0)
+            if darf_val > 0:
+                total_darf += darf_val
+                mes = _get_field(item, "mes", "")
+                darf_months.append(f"Mês {mes}: DARF estimado R$ {darf_val:,.2f}")
+
+        exec_summary = (
+            f"Relatório IRPF {ano} consolidado com {len(bens)} ativo(s) em Bens e Direitos, "
+            f"{len(isentos)} registro(s) de rendimentos isentos e {len(exclusivos)} de tributação exclusiva. "
+            + (
+                f"Foram identificados {len(darf_months)} mês(es) com DARF estimado totalizando R$ {total_darf:,.2f}."
+                if darf_months
+                else "Não houve DARF devido apurado nas operações mensais do exercício."
+            )
+        )
+        checklist = [
+            f"Declarar os {len(bens)} ativo(s) na ficha Bens e Direitos pelo custo de aquisição em 31/12/{ano}.",
+            f"Lançar dividendos e rendimentos de FIIs na ficha Rendimentos Isentos e Não Tributáveis ({len(isentos)} item(ns)).",
+            f"Lançar JCP e rendimentos sujeitos à retenção na ficha Tributação Exclusiva/Definitiva ({len(exclusivos)} item(ns)).",
+        ]
+        attention = [
+            "Conferir sempre os informes oficiais das corretoras e escrituradores antes do envio à Receita Federal."
+        ]
+        if total_darf > 0:
+            attention.insert(
+                0,
+                "Verificar se todos os DARFs mensais apurados foram pagos no prazo (último dia útil do mês seguinte).",
+            )
+
+        provider = "sgi-audit-explainer-v1"
+        model = "deterministic-rule-engine"
+        is_det = True
+
+        if await llm_synthesis_client.is_configured_for_db(self.db):
+            llm_res = await llm_synthesis_client.synthesize_text(
+                db=self.db,
+                system_prompt=(
+                    "Você é o Assistente Fiscal educativo do SGI v2. Responda em JSON com as chaves "
+                    "'executive_summary' (string), 'darf_highlights' (lista de até 4 strings), "
+                    "'filing_checklist' (lista de até 4 strings) e 'attention_points' (lista de até 3 strings). "
+                    "Use EXCLUSIVAMENTE os números do relatório IRPF abaixo, em Português do Brasil claro e objetivo."
+                ),
+                user_prompt=json.dumps(
+                    {
+                        "ano": ano,
+                        "qtd_bens_e_direitos": len(bens),
+                        "qtd_rendimentos_isentos": len(isentos),
+                        "qtd_tributacao_exclusiva": len(exclusivos),
+                        "total_darf_estimado_brl": round(total_darf, 2),
+                        "meses_com_darf": darf_months[:12],
+                    },
+                    ensure_ascii=False,
+                ),
+                max_tokens=500,
+                expect_json=True,
+                context_label=f"irpf-brief:{portfolio_id}:{ano}",
+                cache_ttl_seconds=600,
+            )
+            if llm_res and isinstance(llm_res.parsed_json, dict):
+                pj = llm_res.parsed_json
+                if isinstance(pj.get("executive_summary"), str) and pj["executive_summary"].strip():
+                    exec_summary = pj["executive_summary"].strip()
+                if isinstance(pj.get("darf_highlights"), list):
+                    darf_months = [str(x) for x in pj["darf_highlights"][:4] if str(x).strip()]
+                if isinstance(pj.get("filing_checklist"), list) and pj["filing_checklist"]:
+                    checklist = [str(x) for x in pj["filing_checklist"][:4] if str(x).strip()]
+                if isinstance(pj.get("attention_points"), list) and pj["attention_points"]:
+                    attention = [str(x) for x in pj["attention_points"][:3] if str(x).strip()]
+                provider = llm_res.provider
+                model = llm_res.model
+                is_det = False
+
+        elapsed = (time.perf_counter() - start_time) * 1000
+        return PortfolioIrpfAiBriefResponse(
+            portfolio_id=portfolio_id,
+            ano=ano,
+            executive_summary=exec_summary,
+            darf_highlights=darf_months,
+            filing_checklist=checklist,
+            attention_points=attention,
             metadata=AiExplanationMetadata(
                 provider=provider,
                 model=model,

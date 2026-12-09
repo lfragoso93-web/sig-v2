@@ -18,6 +18,7 @@ import { LEGACY_PORTFOLIO_ROUTE_REDIRECTS } from '@/router/portfolioRoutes'
 const LoginPage                 = lazy(() => import('@/pages/auth/LoginPage'))
 const RegisterPage              = lazy(() => import('@/pages/auth/RegisterPage'))
 const Landing                   = lazy(() => import('@/pages/Landing'))
+const PublicCatalogPage         = lazy(() => import('@/pages/PublicCatalogPage'))
 const ResumePage                = lazy(() => import('@/pages/ResumePage'))
 const PatrimonioPage            = lazy(() => import('@/pages/PatrimonioPage'))
 const EsqueceuSenha             = lazy(() => import('@/pages/EsqueceuSenha'))
@@ -98,8 +99,10 @@ const router = createBrowserRouter([
   {
     element: <Providers />,
     children: [
-      // Landing pública
+      // Landing e Consulta Pública de Ativos (sem login, sem IA)
       { path: '/', element: <RouteSuspense><Landing /></RouteSuspense> },
+      { path: '/ativos', element: <RouteSuspense><PublicCatalogPage /></RouteSuspense> },
+      { path: '/ativos/:ticker', element: <RouteSuspense><PublicCatalogPage /></RouteSuspense> },
 
       // Auth
       {

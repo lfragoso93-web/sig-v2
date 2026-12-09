@@ -33,6 +33,7 @@ from app.routers import (
     help_chat,
     irpf,
     performance,
+    public_assets,
     portfolios,
     positions,
     prices,
@@ -249,6 +250,7 @@ app.include_router(help_chat.router,       prefix=f"{PREFIX}/help",          tag
 app.include_router(recommended_portfolios.router, prefix=f"{PREFIX}/recommended-portfolios", tags=["recommended-portfolios"])
 
 app.include_router(assets.router,          prefix=f"{PREFIX}/assets",       tags=["assets"])
+app.include_router(public_assets.router,   prefix=f"{PREFIX}/public/assets", tags=["public-assets"])
 app.include_router(fx.router,              prefix=f"{PREFIX}/fx",           tags=["fx"])
 app.include_router(prices.router,          prefix=f"{PREFIX}/prices",       tags=["prices"])
 

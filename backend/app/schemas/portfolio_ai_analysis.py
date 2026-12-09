@@ -105,6 +105,19 @@ class AiQuestionRequest(BaseModel):
 
     question: str = Field(min_length=3, max_length=500)
     context_preset: str | None = None
+    history: list[dict[str, str]] = Field(default_factory=list, max_length=6)
+
+
+class PortfolioIrpfAiBriefResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    portfolio_id: int
+    ano: int
+    executive_summary: str
+    darf_highlights: list[str] = Field(default_factory=list)
+    filing_checklist: list[str] = Field(default_factory=list)
+    attention_points: list[str] = Field(default_factory=list)
+    metadata: AiExplanationMetadata
 
 
 class AiQuestionResponse(BaseModel):

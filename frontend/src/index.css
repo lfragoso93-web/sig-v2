@@ -107,8 +107,8 @@
 }
 
 :root {
-  --font-body:    'Inter', system-ui, sans-serif;
-  --font-display: 'Inter', system-ui, sans-serif;
+  --font-body:    'General Sans', 'Inter', system-ui, sans-serif;
+  --font-display: 'General Sans', 'Inter', system-ui, sans-serif;
 }
 
 /* ── Base ──────────────────────────────────────────────── */

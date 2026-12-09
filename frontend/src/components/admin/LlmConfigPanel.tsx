@@ -34,10 +34,24 @@ export interface LlmProviderItem {
   doc_url: string | null
 }
 
+export interface LlmTelemetry {
+  total_calls: number
+  cache_hits: number
+  successes: number
+  fallbacks: number
+  avg_latency_ms: number
+  errors_by_provider: Record<string, number>
+  last_error_by_provider: Record<string, string>
+  last_success_provider: string | null
+  last_success_model: string | null
+  last_success_at: string | null
+}
+
 export interface LlmConfigResponse {
   active_provider: string
   effective_provider: string
   providers: LlmProviderItem[]
+  telemetry?: LlmTelemetry | null
 }
 
 interface LlmTestResult {
@@ -112,11 +126,19 @@ export default function LlmConfigPanel() {
     updateMutation.mutate({ active_provider: nextProvider })
   }
 
+  const handleToggleEnabled = (item: LlmProviderItem) => {
+    setFeedback(null)
+    updateMutation.mutate({
+      provider_id: item.provider_id,
+      is_enabled: !item.is_enabled,
+    })
+  }
+
   const handleSaveProvider = (item: LlmProviderItem, activate: boolean) => {
     const payload: Record<string, unknown> = {
       provider_id: item.provider_id,
-      model: modelInput || item.selected_model,
-      is_enabled: true,
+      model: modelInput.trim() || item.selected_model,
+      is_enabled: activate ? true : item.is_enabled,
     }
     if (activate) {
       payload.active_provider = item.provider_id
@@ -260,6 +282,33 @@ export default function LlmConfigPanel() {
         </div>
       )}
 
+      {data?.telemetry && (
+        <div
+          className="rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+          style={{
+            background: 'var(--color-surface-2)',
+            border: '1px solid var(--color-border)',
+            color: 'var(--color-text-muted)',
+          }}
+        >
+          <span className="font-semibold" style={{ color: 'var(--color-text)' }}>
+            Telemetria LLM (sessão):
+          </span>
+          <div className="flex flex-wrap items-center gap-3 font-mono">
+            <span>Chamadas: {data.telemetry.total_calls}</span>
+            <span>Sucessos: {data.telemetry.successes}</span>
+            <span>Cache: {data.telemetry.cache_hits}</span>
+            <span>Fallbacks: {data.telemetry.fallbacks}</span>
+            <span>Latência média: {data.telemetry.avg_latency_ms} ms</span>
+            {data.telemetry.last_success_provider && (
+              <span>
+                Último OK: {data.telemetry.last_success_provider}/{data.telemetry.last_success_model}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Lista de LLMs disponíveis com caixa expansível para inserção da API Key */}
       <div className="flex flex-col gap-2.5">
         {providers.map(item => {
@@ -355,6 +404,15 @@ export default function LlmConfigPanel() {
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
+                    onClick={() => handleToggleEnabled(item)}
+                    disabled={updateMutation.isPending}
+                    className="btn btn-secondary text-xs py-1 px-2"
+                    title={item.is_enabled ? 'Desativar provedor sem apagar a chave' : 'Reativar provedor'}
+                  >
+                    {item.is_enabled ? 'Ativo' : 'Pausado'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleSelectProviderCard(item)}
                     className="btn btn-secondary text-xs py-1 px-2.5 flex items-center gap-1.5"
                   >
@@ -414,20 +472,21 @@ export default function LlmConfigPanel() {
                         className="block text-[11px] font-medium mb-1"
                         style={{ color: 'var(--color-text-muted)' }}
                       >
-                        Modelo
+                        Modelo (lista ou ID customizado)
                       </label>
-                      <select
+                      <input
                         id={`llm-model-${item.provider_id}`}
+                        list={`llm-model-options-${item.provider_id}`}
                         value={modelInput}
                         onChange={e => setModelInput(e.target.value)}
+                        placeholder={item.default_model}
                         className="input w-full text-xs font-mono py-1.5 px-2.5"
-                      >
+                      />
+                      <datalist id={`llm-model-options-${item.provider_id}`}>
                         {item.available_models.map(m => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
+                          <option key={m} value={m} />
                         ))}
-                      </select>
+                      </datalist>
                     </div>
                   </div>
 

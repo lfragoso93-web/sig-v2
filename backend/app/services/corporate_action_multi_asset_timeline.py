@@ -13,14 +13,25 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
 
-from app.services.corporate_action_engine import NormalizedCorporateAction
+from app.services.corporate_action_engine import (
+    ComplexCorporateActionKind,
+    CorporateActionDestinationLeg,
+    NormalizedCorporateAction,
+    ResolvedNonCashCorporateAction,
+    project_non_cash_corporate_action,
+)
 from app.services.corporate_action_fractional_entitlement import (
     derive_component_fractional_cash_entitlement,
 )
 from app.services.corporate_action_multi_asset_projection import (
     project_component_bonus_allocations,
 )
+from app.services.corporate_event_fractional_resolution import (
+    FractionalResolutionPolicy,
+)
 from app.services.position_timeline_projection import (
+    CanonicalCorporateActionCashFlow,
+    PendingCorporateActionFraction,
     PositionMovement,
     PositionMovementKind,
     project_position_timeline,
@@ -269,3 +280,209 @@ def expand_component_bonus_movements(
             metadata_by_ticker.setdefault(ticker, (asset_type, False))
         rights_by_ticker[source_ticker].extend(rights)
     return {ticker: tuple(items) for ticker, items in rights_by_ticker.items()}
+
+
+@dataclass(frozen=True)
+class IncorporationProjectionResult:
+    cash_flows_by_ticker: Mapping[str, tuple[CanonicalCorporateActionCashFlow, ...]]
+    pending_fractions_by_ticker: Mapping[str, tuple[PendingCorporateActionFraction, ...]]
+
+
+def expand_incorporation_movements(
+    *,
+    movements_by_ticker: dict[str, list[PositionMovement]],
+    metadata_by_ticker: dict[str, tuple[str, bool]],
+    actions_by_ticker: Mapping[str, Sequence[NormalizedCorporateAction]],
+    target_date: date,
+) -> IncorporationProjectionResult:
+    """Expand resolved INCORPORACAO events into in-memory source/destination movements.
+
+    Never mutates ledger transactions. Preserves exact cost basis via
+    ``project_non_cash_corporate_action`` and applies fractional resolution
+    policy per destination leg.
+    """
+
+    unique_actions: dict[str, NormalizedCorporateAction] = {}
+    for actions in actions_by_ticker.values():
+        for action in actions:
+            if (
+                action.incorporation_spec is not None
+                and action.event_date <= target_date
+                and action.source_event_id not in unique_actions
+            ):
+                unique_actions[action.source_event_id] = action
+
+    ordered_actions = sorted(
+        unique_actions.values(),
+        key=lambda item: (item.event_date, item.source_event_id),
+    )
+
+    cash_flows_by_ticker: dict[str, list[CanonicalCorporateActionCashFlow]] = defaultdict(list)
+    pending_by_ticker: dict[str, list[PendingCorporateActionFraction]] = defaultdict(list)
+
+    for action in ordered_actions:
+        spec = action.incorporation_spec
+        assert spec is not None
+        source_ticker = str(spec["source_ticker"]).strip().upper()
+        if source_ticker not in movements_by_ticker:
+            continue
+
+        eligible_source_actions = tuple(
+            prior
+            for prior in actions_by_ticker.get(source_ticker, ())
+            if prior.component_bonus is None and prior.incorporation_spec is None
+        )
+        base = project_position_timeline(
+            movements=tuple(movements_by_ticker[source_ticker]),
+            actions=eligible_source_actions,
+            through_date=action.event_date,
+        )
+        if base.quantity <= 0:
+            continue
+
+        resolved_action = ResolvedNonCashCorporateAction(
+            source_event_id=action.source_event_id,
+            source_isin=str(spec["source_isin"]),
+            effective_date=action.event_date,
+            kind=ComplexCorporateActionKind.INCORPORATION,
+            destination_legs=tuple(
+                CorporateActionDestinationLeg(
+                    destination_isin=str(leg["destination_isin"]),
+                    quantity_factor=Decimal(str(leg["quantity_factor"])),
+                    cost_allocation=Decimal(str(leg["cost_allocation"])),
+                )
+                for leg in spec["legs"]
+            ),
+            source_quantity_factor=Decimal(str(spec["source_quantity_factor"])),
+            source_cost_allocation=Decimal(str(spec["source_cost_allocation"])),
+        )
+        projection = project_non_cash_corporate_action(
+            action=resolved_action,
+            quantity=base.quantity,
+            total_cost=base.total_cost,
+        )
+
+        source_asset_type, source_is_usd = metadata_by_ticker.get(
+            source_ticker, ("FII", False)
+        )
+        # Extinguish source position at exact average price (realized_pnl = 0, non-taxable).
+        movements_by_ticker[source_ticker].append(
+            PositionMovement(
+                movement_date=action.event_date,
+                kind=PositionMovementKind.SELL,
+                quantity=base.quantity,
+                unit_price=base.average_price,
+                fees=Decimal(0),
+                transaction_id=f"corporate-action:{action.source_event_id}:source",
+                ticker=source_ticker,
+                asset_type=source_asset_type,
+                currency="USD" if source_is_usd else "BRL",
+                corporate_action_event_id=action.source_event_id,
+            )
+        )
+
+        legs_by_isin = {
+            str(leg["destination_isin"]): leg for leg in spec["legs"]
+        }
+        resolution = action.fractional_resolution
+        gross_amount_consumed = False
+
+        for dest_isin, dest_qty, dest_cost in projection.destinations:
+            leg_meta = legs_by_isin[dest_isin]
+            dest_ticker = str(leg_meta["destination_ticker"]).strip().upper()
+            dest_asset_type = str(leg_meta.get("destination_asset_type") or source_asset_type).upper()
+
+            credit_qty = dest_qty
+            credit_cost = dest_cost
+
+            if resolution is not None and dest_qty > 0:
+                whole_qty = dest_qty.to_integral_value(rounding="ROUND_FLOOR")
+                frac_qty = dest_qty - whole_qty
+                if frac_qty > 0 and resolution.policy == FractionalResolutionPolicy.CASH_SETTLEMENT:
+                    frac_ratio = frac_qty / dest_qty
+                    frac_cost = dest_cost * frac_ratio
+                    credit_qty = whole_qty
+                    credit_cost = dest_cost - frac_cost
+                    effective_cash_date = resolution.settlement_date or action.event_date
+                    if effective_cash_date > target_date:
+                        pending_by_ticker[dest_ticker].append(
+                            PendingCorporateActionFraction(
+                                source_event_id=action.source_event_id,
+                                event_date=action.event_date,
+                                fractional_quantity=frac_qty,
+                                cost_basis_brl=frac_cost,
+                            )
+                        )
+                    else:
+                        has_settlement_value = False
+                        if (
+                            resolution.settlement_gross_amount_brl is not None
+                            and not gross_amount_consumed
+                        ):
+                            gross = Decimal(str(resolution.settlement_gross_amount_brl))
+                            unit_price = gross / frac_qty
+                            gross_amount_consumed = True
+                            has_settlement_value = True
+                        elif resolution.settlement_price is not None:
+                            unit_price = Decimal(str(resolution.settlement_price))
+                            gross = frac_qty * unit_price
+                            has_settlement_value = True
+                        else:
+                            unit_price = Decimal(0)
+                            gross = Decimal(0)
+                        if has_settlement_value:
+                            cash_flows_by_ticker[dest_ticker].append(
+                                CanonicalCorporateActionCashFlow(
+                                    source_event_id=action.source_event_id,
+                                    event_date=effective_cash_date,
+                                    fractional_quantity=frac_qty,
+                                    unit_settlement_price_brl=unit_price,
+                                    gross_amount_brl=gross,
+                                    cash_treatment=str(
+                                        resolution.cash_treatment or "ISSUER_AUCTION_SETTLEMENT"
+                                    ),
+                                    cost_basis_brl=frac_cost,
+                                    realized_pnl_brl=gross - frac_cost,
+                                )
+                            )
+                elif frac_qty > 0 and resolution.policy == FractionalResolutionPolicy.PENDING_SETTLEMENT:
+                    frac_ratio = frac_qty / dest_qty
+                    frac_cost = dest_cost * frac_ratio
+                    credit_qty = whole_qty
+                    credit_cost = dest_cost - frac_cost
+                    pending_by_ticker[dest_ticker].append(
+                        PendingCorporateActionFraction(
+                            source_event_id=action.source_event_id,
+                            event_date=action.event_date,
+                            fractional_quantity=frac_qty,
+                            cost_basis_brl=frac_cost,
+                        )
+                    )
+
+            movements_by_ticker.setdefault(dest_ticker, [])
+            metadata_by_ticker.setdefault(dest_ticker, (dest_asset_type, False))
+            if credit_qty > 0:
+                movements_by_ticker[dest_ticker].insert(
+                    0,
+                    PositionMovement(
+                        movement_date=action.event_date,
+                        kind=PositionMovementKind.BUY,
+                        quantity=credit_qty,
+                        unit_price=credit_cost / credit_qty,
+                        fees=Decimal(0),
+                        transaction_id=f"corporate-action:{action.source_event_id}:dest:{dest_ticker}",
+                        ticker=dest_ticker,
+                        asset_type=dest_asset_type,
+                        currency="BRL",
+                        corporate_action_event_id=action.source_event_id,
+                    ),
+                )
+
+    return IncorporationProjectionResult(
+        cash_flows_by_ticker={
+            ticker: tuple(items) for ticker, items in cash_flows_by_ticker.items()
+        },
+        pending_fractions_by_ticker={
+            ticker: tuple(items) for ticker, items in pending_by_ticker.items()
+        },
+    )

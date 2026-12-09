@@ -36,6 +36,7 @@ from app.schemas.portfolio_ai_analysis import (
     PortfolioAiAnalysisResponse,
     PortfolioAssetAiAnalysisResponse,
     PortfolioClassAiAnalysisResponse,
+    PortfolioIrpfAiBriefResponse,
 )
 from app.schemas.portfolio_analysis import PortfolioConsolidatedAnalysisResponse
 from app.schemas.portfolio_intraday_reconciliation import IntradayReconciliationResponse
@@ -355,7 +356,36 @@ async def ask_portfolio_ai(
 
     service = PortfolioAiAnalysisService(db)
     try:
-        return await service.answer_ai_question(portfolio_id, current_user.id, payload.question)
+        return await service.answer_ai_question(
+            portfolio_id,
+            current_user.id,
+            payload.question,
+            history=payload.history,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get(
+    "/{portfolio_id}/ai-analysis/irpf-brief",
+    response_model=PortfolioIrpfAiBriefResponse,
+    summary="Resumo explicativo de IA ancorado no relatório IRPF calculado",
+)
+@limiter.limit("20/minute")
+async def get_portfolio_irpf_ai_brief(
+    request: Request,
+    portfolio_id: int,
+    ano: int = Query(..., ge=2015, le=2100),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Traduz o relatório IRPF já calculado em orientações claras de preenchimento e DARF."""
+    await _authorize_portfolio(db, portfolio_id, current_user, READ_PORTFOLIO_ANALYSIS)
+    from app.services.portfolio_ai_analysis_service import PortfolioAiAnalysisService
+
+    service = PortfolioAiAnalysisService(db)
+    try:
+        return await service.generate_irpf_ai_brief(portfolio_id, current_user.id, ano)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 

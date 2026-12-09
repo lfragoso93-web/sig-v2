@@ -71,6 +71,7 @@ class LlmConfigResponse(BaseModel):
     active_provider: str  # "auto" | "gemini" | "groq" | "openai" | "openrouter" | "deterministic"
     effective_provider: str
     providers: list[LlmProviderItem]
+    telemetry: dict[str, Any] | None = None
 
 
 class LlmConfigUpdate(BaseModel):

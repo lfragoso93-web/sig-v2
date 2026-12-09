@@ -492,9 +492,14 @@ class ProviderConfigService:
         if definition.probe_endpoint_path:
             url += definition.probe_endpoint_path
 
+        safe_headers = {
+            k: str(v)
+            for k, v in (effective.custom_headers or {}).items()
+            if k.lower() != "model"
+        }
         headers = {
             "User-Agent": "SGI-v2-ConnectivityProbe/1.0",
-            **effective.custom_headers,
+            **safe_headers,
         }
 
         params: dict[str, str] = {}
@@ -515,18 +520,45 @@ class ProviderConfigService:
         } and effective.api_key:
             headers["Authorization"] = f"Bearer {effective.api_key}"
 
-        if pid_enum in LLM_PROVIDER_IDS and not effective.api_key:
+        if pid_enum in LLM_PROVIDER_IDS:
+            if not effective.api_key:
+                latency_ms = (time.perf_counter() - start_time) * 1000
+                msg = "Nenhuma API Key configurada para este provedor de IA."
+                await ProviderConfigService._persist_health_check(
+                    db, provider_id, ProviderStatus.PROVIDER_ERROR, now, msg
+                )
+                return ProviderTestResponse(
+                    provider_id=provider_id,
+                    success=False,
+                    status=ProviderStatus.PROVIDER_ERROR.value,
+                    latency_ms=round(latency_ms, 2),
+                    message=msg,
+                    tested_at=now,
+                )
+            from app.core.provider_registry import get_runtime_llm_model
+            from app.services.llm_synthesis_client import llm_synthesis_client
+
+            selected_model = (
+                str((effective.custom_headers or {}).get("model") or "").strip()
+                or get_runtime_llm_model(pid_enum)
+            )
+            ok, probe_msg = await llm_synthesis_client.probe_provider_model(
+                provider_id=pid_enum,
+                api_key=effective.api_key,
+                model=selected_model,
+                timeout_seconds=min(float(effective.timeout_seconds), 15.0),
+            )
             latency_ms = (time.perf_counter() - start_time) * 1000
-            msg = "Nenhuma API Key configurada para este provedor de IA."
+            status = ProviderStatus.OK if ok else ProviderStatus.PROVIDER_ERROR
             await ProviderConfigService._persist_health_check(
-                db, provider_id, ProviderStatus.PROVIDER_ERROR, now, msg
+                db, provider_id, status, now, None if ok else probe_msg
             )
             return ProviderTestResponse(
                 provider_id=provider_id,
-                success=False,
-                status=ProviderStatus.PROVIDER_ERROR.value,
+                success=ok,
+                status=status.value,
                 latency_ms=round(latency_ms, 2),
-                message=msg,
+                message=probe_msg,
                 tested_at=now,
             )
 
