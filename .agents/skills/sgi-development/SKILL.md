@@ -62,33 +62,34 @@ The running environment may be certified for an exact SHA and dataset. A new
 commit does not authorize rebuilding that runtime under a different identity.
 Before deployment or readiness changes, route to the `sgi-certification` skill.
 
-Windows with `stable-15jun` is the local development environment; OCI Staging
-(`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`) runs
-`stable-15jun` with an isolated replica of the production database via
-`Deploy to OCI Staging`; and OCI Production (`sgi-prod-a1-01`,
-`https://sgi.lfconsultoria.dpdns.org`) runs `main` via
-`Deploy to OCI Production`.
+OCI Staging (`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`,
+branch `stable-15jun`) is the official development and validation environment,
+running Docker with an isolated replica of the production database
+(`ENVIRONMENT=staging`, `APP_BRANCH=stable-15jun`, `SMTP` disabled). Use a
+dedicated development checkout on the Staging host (for example
+`/home/ubuntu/work/sig-v2`) and keep `/opt/sig-v2` reserved for the deployed
+Staging runtime managed by `Deploy to OCI Staging`. The legacy local
+Windows/Docker development environment is retired.
 
-Mandatory Staging-First Promotion Rule:
-- Develop and run local checks on `stable-15jun`.
-- Push to `stable-15jun` and validate the change in OCI Staging
-  (`SIG v2 CI/CD` + `Deploy to OCI Staging` + live verification at
-  `https://sgi-staging.lfconsultoria.dpdns.org`) BEFORE opening or merging a
-  Pull Request to `main`.
-- Only after Staging validation passes, promote `stable-15jun` to `main` via
-  Pull Request so GitHub Actions deploys and certifies OCI Production.
-- Never develop directly on `main`, never develop on the OCI production host,
-  and never perform normal production releases manually by SSH. Never use
-  volume deletion or broad cleanup as a development shortcut.
+OCI Production (`sgi-prod-a1-01`, `https://sgi.lfconsultoria.dpdns.org`,
+branch `main`) runs production exclusively through the GitHub Actions release
+flow (`Deploy to OCI Production` + `/ready` certification).
 
-For every validation that needs the application runtime, use the local Docker
-development stack and localhost. First confirm the Docker Linux engine is
-available and the checkout is on `stable-15jun`. Start only the services from
-the base `docker-compose.yml`; do not include `docker-compose.oci.yml` or any
-OCI override, so `cloudflared` and its tunnel are never started locally. Do not
-load production secrets or point local services at production data. If Docker
-is unavailable, report validation as blocked rather than claiming it passed.
-After validation, stop the local stack with `docker compose down` (without
-`-v`) and confirm it is stopped. Preserve named volumes and local database
-contents. If validation fails, stop the services started for that validation
-the same way.
+Mandatory OCI Staging-Only Development & Promotion Rule:
+- Perform all development, runtime validation, tests, and checks on OCI Staging
+  (`sgi-staging-a1-01`, branch `stable-15jun`, `docker-compose.staging.yml`).
+- Validate changes live on `https://sgi-staging.lfconsultoria.dpdns.org` and
+  confirm `SIG v2 CI/CD` + `Deploy to OCI Staging` pass BEFORE opening or
+  merging a Pull Request to `main`.
+- Only after validation on OCI Staging passes, promote `stable-15jun` to `main`
+  via Pull Request so GitHub Actions deploys and certifies OCI Production.
+- Never develop directly on `main`, never develop on the OCI production host
+  (`sgi-prod-a1-01`), and never perform normal production releases manually by
+  SSH. Never use volume deletion or broad cleanup as a development shortcut.
+
+For every validation that needs the application runtime, use the OCI Staging
+stack (`sgi-staging-a1-01`, `/opt/sig-v2`, branch `stable-15jun`) with
+`docker-compose.yml` + `docker-compose.prod.yml` + `docker-compose.oci.yml` +
+`docker-compose.staging.yml`. Never point Staging at production database
+credentials or enable outgoing production SMTP in Staging. Preserve production
+volumes and never run destructive tests against `sgi-prod-a1-01`.
