@@ -1,10 +1,10 @@
 # Producao OCI do SGI v2
 
-Estado vigente em 08/12/2026. OCI executa dois ambientes isolados 100% Always Free: **Staging** (`sgi-staging-a1-01`, branch `stable-15jun`, `https://sgi-staging.lfconsultoria.dpdns.org`) e **Producao** (`sgi-prod-a1-01`, branch `main`, `https://sgi.lfconsultoria.dpdns.org`). O ambiente Windows local e usado para desenvolvimento em `stable-15jun`.
+Estado vigente em 08/12/2026. O SGI v2 opera exclusivamente em duas maquinas isoladas na OCI (100% Always Free): **Staging / Desenvolvimento** (`sgi-staging-a1-01`, branch `stable-15jun`, `https://sgi-staging.lfconsultoria.dpdns.org`) e **Producao** (`sgi-prod-a1-01`, branch `main`, `https://sgi.lfconsultoria.dpdns.org`). O ambiente local Windows/Docker foi descontinuado.
 
 ## Release
 
-Todo desenvolvimento e feito na branch `stable-15jun`, publicado e validado primeiro no ambiente de **Staging OCI** (`.github/workflows/deploy-oci-staging.yml` apos CI aprovado). Somente apos validacao em Staging, as alteracoes seguem para producao via Pull Request para `main`, CI aprovado e deploy automatico pelo workflow `.github/workflows/deploy-oci.yml` apos o push. O workflow produtivo fixa o SHA aprovado, salva backup pre-deploy, sincroniza `APP_COMMIT_SHA`, reconstrui a aplicacao, valida saude/servicos/smoke e executa a certificacao automatica do release. A execucao so termina com sucesso quando `/ready` confirma a identidade persistida para ambiente, branch, SHA, dataset e revision Alembic.
+Todo desenvolvimento e validacao sao feitos na maquina de **Staging OCI** (`sgi-staging-a1-01`, branch `stable-15jun`, com deploy automatico em `.github/workflows/deploy-oci-staging.yml` apos CI aprovado). Somente apos validacao em Staging, as alteracoes seguem para producao via Pull Request para `main`, CI aprovado e deploy automatico pelo workflow `.github/workflows/deploy-oci.yml` apos o push. O workflow produtivo fixa o SHA aprovado, salva backup pre-deploy, sincroniza `APP_COMMIT_SHA`, reconstrui a aplicacao, valida saude/servicos/smoke e executa a certificacao automatica do release. A execucao so termina com sucesso quando `/ready` confirma a identidade persistida para ambiente, branch, SHA, dataset e revision Alembic.
 
 Nao usar deploy manual por SSH, `git pull`, edicao manual do `.env` ou `docker compose up` para releases normais. Falhas de codigo devem voltar ao ambiente local e seguir por PR. A restauracao de banco e independente de rollback de codigo e deve seguir seu procedimento controlado.
 

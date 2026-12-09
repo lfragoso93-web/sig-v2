@@ -64,11 +64,11 @@ A borda Cloudflare (`lfconsultoria.dpdns.org`, plano Free) foi endurecida e veri
 
 `stable-15jun` consolida os PRs Dependabot #584, #585, #588 e #590-#596 em um único candidato validável. O backend usa FastAPI `>=0.165.0`, SQLAlchemy `2.1.9`, Pydantic `2.14.4`, pydantic-settings `2.16.3`, python-multipart `0.0.34`, pypdf `>=7.1.1` e pytest-asyncio `1.5.0`; o frontend atualiza Lucide `^1.77.0`, Zustand, Tailwind/Vite, Vitest/Coverage `5.1.1`, ESLint e typescript-eslint. A imagem web usa Nginx `1.30.7-alpine`, versão corrigida para os achados HIGH/CRITICAL observados no gate Trivy. O backend invalida explicitamente o layer de atualização Debian e mantém apenas `libpq5` com os binários canônicos PostgreSQL 16 copiados do estágio dedicado. Alertas CodeQL antigos só são considerados encerrados após nova análise do SHA publicado.
 
-## Ambientes de desenvolvimento, staging e producao
+## Ambientes de desenvolvimento/staging e producao
 
-Windows (local) e OCI Staging (`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`, com replica isolada do banco de producao) executam a branch `stable-15jun`. OCI Producao (`sgi-prod-a1-01`, `https://sgi.lfconsultoria.dpdns.org`) executa a branch `main`.
+O SGI v2 opera exclusivamente em duas maquinas isoladas na OCI (100% Always Free): **OCI Staging** (`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`, branch `stable-15jun`, com replica isolada do banco de producao) como unico ambiente de desenvolvimento e validacao, e **OCI Producao** (`sgi-prod-a1-01`, `https://sgi.lfconsultoria.dpdns.org`, branch `main`). O ambiente local Windows/Docker foi descontinuado.
 
-**Regra obrigatoria:** todo desenvolvimento e feito em `stable-15jun`, publicado e validado no ambiente de **Staging OCI** (`SIG v2 CI/CD` + `Deploy to OCI Staging`) antes de seguir para producao. Somente apos validado em Staging, a entrega e promovida para `main` via Pull Request. Apos o merge e CI aprovado em `main`, GitHub Actions executa deploy automatico no SHA exato, salva backup pre-deploy e valida servicos, smoke, certificacao e `/ready`. Nao atualize a producao manualmente por SSH ou Compose. Consulte `docs/deployment/oci-staging-runbook.md` para Staging e `docs/deployment/oci-execution-index.md` para o release produtivo.
+**Regra obrigatoria:** todo desenvolvimento e validacao ocorrem na maquina de **Staging OCI** (`stable-15jun`, `SIG v2 CI/CD` + `Deploy to OCI Staging`). Somente apos validado em Staging, a entrega e promovida para producao (`main`) via Pull Request. Apos o merge e CI aprovado em `main`, GitHub Actions executa deploy automatico no SHA exato na maquina de producao, salva backup pre-deploy e valida servicos, smoke, certificacao e `/ready`. Nao desenvolva nem atualize a producao manualmente por SSH ou Compose. Consulte `docs/deployment/oci-staging-runbook.md` para Staging e `docs/deployment/oci-execution-index.md` para o release produtivo.
 
 ## Suite de Ferramentas e Simuladores
 
@@ -85,8 +85,7 @@ No cadastro de Renda Fixa, o nome do título inclui o emissor, o tipo do produto
 
 ## Branches e releases
 
-- Windows/local: desenvolvimento e testes locais em `stable-15jun`.
-- OCI/staging (`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`): deploy automatico de `stable-15jun` apos CI aprovado para validacao obrigatoria pre-producao com replica isolada do banco.
+- OCI/staging (`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`): ambiente oficial de desenvolvimento e validacao na branch `stable-15jun`, com replica isolada do banco e deploy automatico apos CI aprovado.
 - OCI/producao (`sgi-prod-a1-01`, `https://sgi.lfconsultoria.dpdns.org`): branch `main`.
 - Alteracoes chegam a `main` somente por Pull Request a partir de `stable-15jun` ja validada em Staging; push direto em `main` e proibido.
 - Apos merge e CI aprovado para o push em `main`, GitHub Actions executa deploy automatico no SHA exato, cria backup pre-deploy e valida saude, smoke, certificacao e `/ready`.
@@ -136,8 +135,7 @@ runbooks, testes ou autorização explícita para operações destrutivas/escrit
 
 ## Ambientes
 
-- Desenvolvimento local: Windows e PowerShell, na branch `stable-15jun`.
-- Staging (validacao obrigatoria pre-producao): OCI (`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`), branch `stable-15jun`, deploy automatico pelo GitHub Actions apos CI aprovado.
+- Desenvolvimento e Staging: OCI (`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`), branch `stable-15jun`, ambiente oficial de desenvolvimento e validacao (ambiente local Windows/Docker descontinuado).
 - Producao: OCI (`sgi-prod-a1-01`, `https://sgi.lfconsultoria.dpdns.org`), branch `main`, atualizacao automatica pelo GitHub Actions apos PR validado em Staging e CI aprovado.
 
 Deploy normal nao e feito manualmente por SSH. A identidade produtiva e a certificacao sao verificadas para o SHA exato do release; consulte o indice operacional OCI.
