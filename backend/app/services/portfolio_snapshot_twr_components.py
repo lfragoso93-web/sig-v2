@@ -82,28 +82,44 @@ def build_open_quote_requirements(
     actions_by_ticker: Mapping[str, Iterable] | None = None,
 ) -> list[tuple[str, AssetType]]:
     """Retorna apenas posições abertas que dependem de cotação de mercado."""
+    tx_list = list(transactions)
+    has_incorporation = bool(
+        actions_by_ticker
+        and any(
+            getattr(action, "incorporation_spec", None) is not None
+            for actions in actions_by_ticker.values()
+            for action in actions
+        )
+    )
+    if has_incorporation and tx_list:
+        from app.services.snapshot_position_projection import (
+            project_transaction_timelines,
+        )
+
+        normalized_actions = {
+            tk: tuple(acts) for tk, acts in (actions_by_ticker or {}).items()
+        }
+        timelines = project_transaction_timelines(
+            transactions=tx_list,
+            actions_by_ticker=normalized_actions,
+            target_date=target_date,
+        )
+        out: list[tuple[str, AssetType]] = []
+        for tk, (proj, asset_type_str, _is_usd) in timelines.items():
+            if proj.quantity <= _ZERO:
+                continue
+            try:
+                at_enum = AssetType(str(asset_type_str).upper())
+            except ValueError:
+                at_enum = AssetType.ACAO
+            if at_enum not in _NON_MARKET_VALUATION_TYPES:
+                out.append((tk, at_enum))
+        return out
+
     quantities: dict[str, Decimal] = defaultdict(lambda: _ZERO)
     asset_types: dict[str, AssetType] = {}
 
-    incorporation_extinguish_dates: dict[str, list[date]] = defaultdict(list)
-    if actions_by_ticker:
-        seen_events: set[tuple[str, date]] = set()
-        for actions in actions_by_ticker.values():
-            for action in actions:
-                spec = getattr(action, "incorporation_spec", None)
-                if spec is None:
-                    continue
-                ev_date = getattr(action, "event_date", None)
-                src_ticker = str(spec.get("source_ticker", "")).upper().strip()
-                if ev_date is not None and src_ticker and ev_date <= target_date:
-                    key = (src_ticker, ev_date)
-                    if key not in seen_events:
-                        seen_events.add(key)
-                        incorporation_extinguish_dates[src_ticker].append(ev_date)
-        for ev_dates in incorporation_extinguish_dates.values():
-            ev_dates.sort()
-
-    for tx in transactions:
+    for tx in tx_list:
         if tx.date > target_date:
             break
         ticker = str(tx.ticker).upper().strip()
@@ -113,24 +129,6 @@ def build_open_quote_requirements(
             quantities[ticker] += quantity
         elif tx.operation == OperationType.sell:
             quantities[ticker] -= quantity
-
-    for src_ticker, ev_dates in incorporation_extinguish_dates.items():
-        if src_ticker not in quantities:
-            continue
-        last_extinguish = ev_dates[-1]
-        # Recalcula apenas movimentações posteriores à data efetiva da incorporação.
-        post_qty = _ZERO
-        for tx in transactions:
-            if tx.date > target_date:
-                break
-            if str(tx.ticker).upper().strip() != src_ticker or tx.date <= last_extinguish:
-                continue
-            qty = decimal_value(tx.quantity)
-            if tx.operation == OperationType.buy:
-                post_qty += qty
-            elif tx.operation == OperationType.sell:
-                post_qty -= qty
-        quantities[src_ticker] = post_qty
 
     return [
         (ticker, asset_types[ticker])
