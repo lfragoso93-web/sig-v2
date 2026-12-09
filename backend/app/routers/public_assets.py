@@ -36,40 +36,6 @@ _ALLOWED_PUBLIC_ASSET_TYPES = {
     "TESOURO_DIRETO",
 }
 
-_PUBLIC_FUNDAMENTAL_KEYS = (
-    "pe_ratio",
-    "pb_ratio",
-    "dividend_yield",
-    "roe",
-    "roic",
-    "net_margin",
-    "ebitda_margin",
-    "net_debt_to_ebitda",
-    "market_cap",
-    "ev_ebitda",
-    "lpa",
-    "vpa",
-    "vacancy_rate",
-    "physical_vacancy",
-    "financial_vacancy",
-    "net_worth",
-    "patrimonio_liquido",
-    "last_dividend",
-    "p_vp",
-    "p_l",
-    "dy_12m",
-    "segment",
-    "administrator",
-    "manager",
-    "expense_ratio",
-    "aum",
-    "market_cap_rank",
-    "circulating_supply",
-    "maturity_date",
-    "indexer",
-    "yield_rate",
-)
-
 
 def _asset_type_str(value: object) -> str:
     return str(getattr(value, "value", value) or "").upper()
@@ -177,9 +143,22 @@ async def public_asset_overview(
     latest_price = price_history[-1]["close"] if price_history else None
     latest_date = price_history[-1]["date"] if price_history else None
     change_1y_pct: float | None = None
+    change_30d_pct: float | None = None
+    min_52w: float | None = None
+    max_52w: float | None = None
+    if price_history:
+        closes = [p["close"] for p in price_history]
+        min_52w = round(min(closes), 2)
+        max_52w = round(max(closes), 2)
     if len(price_history) >= 2 and price_history[0]["close"] > 0:
         change_1y_pct = round(
             ((price_history[-1]["close"] - price_history[0]["close"]) / price_history[0]["close"])
+            * 100.0,
+            2,
+        )
+    if len(price_history) >= 22 and price_history[-22]["close"] > 0:
+        change_30d_pct = round(
+            ((price_history[-1]["close"] - price_history[-22]["close"]) / price_history[-22]["close"])
             * 100.0,
             2,
         )
@@ -191,6 +170,7 @@ async def public_asset_overview(
         .order_by(desc(AssetDividend.ex_date), desc(AssetDividend.payment_date))
         .limit(24)
     )
+    div_rows = list(div_res.scalars().all())
     dividends = [
         {
             "ex_date": d.ex_date.isoformat() if d.ex_date else None,
@@ -198,8 +178,24 @@ async def public_asset_overview(
             "amount_per_share": float(d.value_per_unit) if d.value_per_unit is not None else None,
             "dividend_type": str(getattr(d.dividend_type, "value", d.dividend_type) or ""),
         }
-        for d in div_res.scalars().all()
+        for d in div_rows
     ]
+
+    # Dividend Yield 12 meses estimado direto do banco canônico
+    dy_12m_est: float | None = None
+    if latest_price and latest_price > 0 and div_rows:
+        from datetime import date as _date, timedelta as _timedelta
+
+        cutoff_12m = _date.today() - _timedelta(days=365)
+        total_div_12m = sum(
+            float(d.value_per_unit)
+            for d in div_rows
+            if d.value_per_unit is not None
+            and (d.payment_date or d.ex_date) is not None
+            and (d.payment_date or d.ex_date) >= cutoff_12m
+        )
+        if total_div_12m > 0:
+            dy_12m_est = round((total_div_12m / latest_price) * 100.0, 2)
 
     # Eventos corporativos confirmados (globais)
     ev_res = await db.execute(
@@ -226,21 +222,63 @@ async def public_asset_overview(
         for ev in ev_res.scalars().all()
     ]
 
-    # Fundamentos básicos (filtrados de metadados internos de provedor)
+    # Fundamentos completos (filtrados de metadados internos de provedor)
     fundamentals: dict[str, Any] = {}
+    _INTERNAL_KEYS = {
+        "provider",
+        "source",
+        "provider_status",
+        "capabilities",
+        "coverage_status",
+        "updated_at",
+        "fetched_at",
+        "ticker",
+        "symbol",
+        "error",
+        "status",
+    }
     try:
         from app.services.asset_enrichment_service import asset_enrichment_service
 
-        enrichment = await asset_enrichment_service.get_enrichment_for_asset(db, asset)
+        asset_type_val = _asset_type_str(asset.asset_type)
+        enrichment = await asset_enrichment_service.get_cached_asset_enrichment(
+            asset.ticker, asset_type=asset_type_val
+        )
+        indicator_buckets = (
+            "stock_fundamentals",
+            "fii_indicators",
+            "etf_indicators",
+            "bdr_indicators",
+            "crypto_indicators",
+            "treasury_indicators",
+            "international_profile",
+            "dividend_metrics",
+        )
+        has_cached = isinstance(enrichment, dict) and any(
+            isinstance(enrichment.get(b), dict) and enrichment.get(b)
+            for b in indicator_buckets
+        )
+        if not has_cached:
+            enrichment = await asset_enrichment_service.get_asset_enrichment(
+                asset.ticker, asset_type=asset_type_val, db=db
+            )
         if isinstance(enrichment, dict):
-            raw_metrics = enrichment.get("metrics") or enrichment.get("fundamentals") or enrichment
-            if isinstance(raw_metrics, dict):
-                for key in _PUBLIC_FUNDAMENTAL_KEYS:
-                    val = raw_metrics.get(key)
-                    if val is not None and val != "":
+            for bucket in indicator_buckets:
+                block = enrichment.get(bucket)
+                if not isinstance(block, dict):
+                    continue
+                for key, val in block.items():
+                    if key.lower() in _INTERNAL_KEYS or key.startswith("_") or key.startswith("raw_"):
+                        continue
+                    if val is None or val == "" or isinstance(val, (list, dict)):
+                        continue
+                    if key not in fundamentals:
                         fundamentals[key] = val
     except Exception:
         pass
+
+    if dy_12m_est is not None and "dy_12m" not in fundamentals and "dividend_yield" not in fundamentals:
+        fundamentals["dy_12m"] = dy_12m_est
 
     payload: dict[str, Any] = {
         "asset": {
@@ -255,6 +293,10 @@ async def public_asset_overview(
             "price": latest_price,
             "date": latest_date,
             "change_1y_pct": change_1y_pct,
+            "change_30d_pct": change_30d_pct,
+            "min_52w": min_52w,
+            "max_52w": max_52w,
+            "dy_12m_est": dy_12m_est,
         },
         "fundamentals": fundamentals,
         "price_history": price_history,

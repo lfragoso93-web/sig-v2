@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import {
   ArrowRight,
   BarChart3,
@@ -15,8 +14,6 @@ import {
 import LogoSGI from '@/components/ui/LogoSGI'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useAuthStore } from '@/store/authStore'
-
-const POPULAR_TICKERS = ['PETR4', 'VALE3', 'ITUB4', 'MXRF11', 'HGLG11', 'IVVB11', 'AAPL']
 
 const CORE_CAPABILITIES = [
   {
@@ -71,18 +68,6 @@ const ASSET_CLASSES = [
 export default function Landing() {
   const { theme, toggleTheme } = useTheme()
   const token = useAuthStore((s) => s.token)
-  const navigate = useNavigate()
-  const [tickerQuery, setTickerQuery] = useState('')
-
-  const handleQuickSearch = (e: React.FormEvent) => {
-    e.preventDefault()
-    const clean = tickerQuery.trim().toUpperCase()
-    if (!clean) {
-      navigate('/ativos')
-      return
-    }
-    navigate(`/ativos/${encodeURIComponent(clean)}`)
-  }
 
   return (
     <div
@@ -179,63 +164,6 @@ export default function Landing() {
               dados públicos de qualquer ativo listado antes de investir.
             </p>
 
-            {/* Barra de consulta pública de ativos direto na página principal */}
-            <div
-              className="rounded-xl border p-4 sm:p-5 space-y-3"
-              style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}
-            >
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-xs font-semibold">
-                  Consultar ativo agora (acesso público, sem login)
-                </span>
-                <Link
-                  to="/ativos"
-                  className="text-xs font-medium inline-flex items-center gap-1 hover:underline"
-                  style={{ color: 'var(--color-primary)' }}
-                >
-                  Ver catálogo completo <ArrowRight size={13} />
-                </Link>
-              </div>
-
-              <form onSubmit={handleQuickSearch} className="flex flex-col sm:flex-row gap-2">
-                <div className="relative flex-1">
-                  <Search
-                    size={16}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    style={{ color: 'var(--color-text-muted)' }}
-                  />
-                  <input
-                    type="text"
-                    value={tickerQuery}
-                    onChange={(e) => setTickerQuery(e.target.value)}
-                    placeholder="Buscar por ticker (ex: PETR4, MXRF11, IVVB11, AAPL)..."
-                    className="input w-full pl-9 pr-3 py-2.5 text-sm"
-                  />
-                </div>
-                <button type="submit" className="btn btn-primary px-5 py-2.5 text-sm shrink-0">
-                  Analisar ativo
-                </button>
-              </form>
-
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span style={{ color: 'var(--color-text-muted)' }}>Exemplos:</span>
-                {POPULAR_TICKERS.map((tk) => (
-                  <Link
-                    key={tk}
-                    to={`/ativos/${tk}`}
-                    className="px-2 py-0.5 rounded border font-mono hover:border-[var(--color-primary)] transition-colors"
-                    style={{
-                      background: 'var(--color-surface-2)',
-                      borderColor: 'var(--color-border)',
-                      color: 'var(--color-text)',
-                    }}
-                  >
-                    {tk}
-                  </Link>
-                ))}
-              </div>
-            </div>
-
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link
                 to={token ? '/carteira' : '/auth/registro'}
@@ -244,10 +172,50 @@ export default function Landing() {
                 {token ? 'Ir para minha carteira' : 'Criar conta gratuita'}
                 <ArrowRight size={15} />
               </Link>
-              <Link to="/ativos" className="btn btn-secondary px-5 py-2.5 text-sm">
-                Explorar ativos públicos
+              <Link
+                to="/ativos"
+                className="btn btn-secondary px-5 py-2.5 text-sm inline-flex items-center gap-2"
+              >
+                <Search size={15} />
+                Consultar ativos públicos
               </Link>
             </div>
+
+            {/* Indicador dedicado para a página exclusiva de busca e análise pública */}
+            <Link
+              to="/ativos"
+              className="group block rounded-xl border p-4 sm:p-5 transition-colors hover:border-[var(--color-primary)]"
+              style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="text-[11px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded"
+                      style={{
+                        background: 'var(--color-surface-2)',
+                        color: 'var(--color-primary)',
+                      }}
+                    >
+                      Acesso público
+                    </span>
+                    <span className="text-sm font-semibold">
+                      Central de Consulta e Análise de Ativos
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm" style={{ color: 'var(--color-text-muted)' }}>
+                    Pesquise ações, FIIs, ETFs, BDRs, stocks e cripto com cotações, indicadores
+                    fundamentalistas, proventos e eventos corporativos — sem precisar de login.
+                  </p>
+                </div>
+                <span
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold shrink-0"
+                  style={{ color: 'var(--color-primary)' }}
+                >
+                  Abrir consulta <ArrowRight size={14} />
+                </span>
+              </div>
+            </Link>
           </div>
         </section>
 

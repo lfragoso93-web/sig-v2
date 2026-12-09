@@ -208,6 +208,8 @@ def project_position_timeline(
             if quantity > 0:
                 subscriptions.append(action.source_event_id)
             continue
+        if action.incorporation_spec is not None or not action.automatically_affects_quantity:
+            continue
         if quantity <= 0:
             continue
 

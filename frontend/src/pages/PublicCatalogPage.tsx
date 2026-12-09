@@ -44,8 +44,12 @@ interface PublicAssetOverview {
     price: number | null
     date: string | null
     change_1y_pct: number | null
+    change_30d_pct?: number | null
+    min_52w?: number | null
+    max_52w?: number | null
+    dy_12m_est?: number | null
   }
-  fundamentals: Record<string, string | number>
+  fundamentals: Record<string, string | number | boolean>
   price_history: { date: string; close: number }[]
   dividends: {
     ex_date: string | null
@@ -121,12 +125,16 @@ function formatDateBr(iso: string | null | undefined) {
   return `${parts[2]}/${parts[1]}/${parts[0]}`
 }
 
-function formatFundamental(key: string, value: string | number, currency: string) {
+function formatFundamental(key: string, value: string | number | boolean, currency: string) {
+  if (typeof value === 'boolean') return value ? 'Sim' : 'Não'
   const meta = FUNDAMENTAL_LABELS[key]
-  if (!meta) return String(value)
+  if (!meta) {
+    if (typeof value === 'number') return value.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
+    return String(value)
+  }
   if (meta.kind === 'text' || typeof value === 'string') return String(value)
   if (meta.kind === 'pct') {
-    const num = Math.abs(value) <= 1.5 && key !== 'dividend_yield' ? value * 100 : value
+    const num = Math.abs(value) <= 1.5 && key !== 'dividend_yield' && key !== 'dy_12m' ? value * 100 : value
     return `${num.toFixed(2).replace('.', ',')}%`
   }
   if (meta.kind === 'money') {
@@ -550,6 +558,72 @@ export default function PublicAssetsPage() {
                     </div>
                   </div>
                 </section>
+
+                {/* Faixa de resumo de mercado (52 semanas, 30D, DY 12m) */}
+                {(detail.quote.min_52w !== null && detail.quote.min_52w !== undefined) && (
+                  <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div
+                      className="rounded-lg border p-3.5"
+                      style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}
+                    >
+                      <div className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                        Mínima 52 semanas
+                      </div>
+                      <div className="text-sm font-semibold tabular-nums mt-0.5">
+                        {formatCurrency(detail.quote.min_52w, detail.asset.currency)}
+                      </div>
+                    </div>
+                    <div
+                      className="rounded-lg border p-3.5"
+                      style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}
+                    >
+                      <div className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                        Máxima 52 semanas
+                      </div>
+                      <div className="text-sm font-semibold tabular-nums mt-0.5">
+                        {formatCurrency(detail.quote.max_52w, detail.asset.currency)}
+                      </div>
+                    </div>
+                    <div
+                      className="rounded-lg border p-3.5"
+                      style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}
+                    >
+                      <div className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                        Variação 30 dias
+                      </div>
+                      <div
+                        className="text-sm font-semibold tabular-nums mt-0.5"
+                        style={{
+                          color:
+                            detail.quote.change_30d_pct === null || detail.quote.change_30d_pct === undefined
+                              ? 'var(--color-text)'
+                              : detail.quote.change_30d_pct >= 0
+                              ? 'var(--color-success)'
+                              : 'var(--color-notification)',
+                        }}
+                      >
+                        {detail.quote.change_30d_pct !== null && detail.quote.change_30d_pct !== undefined
+                          ? `${detail.quote.change_30d_pct >= 0 ? '+' : ''}${detail.quote.change_30d_pct
+                              .toFixed(2)
+                              .replace('.', ',')}%`
+                          : '—'}
+                      </div>
+                    </div>
+                    <div
+                      className="rounded-lg border p-3.5"
+                      style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}
+                    >
+                      <div className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                        DY 12m (estimado)
+                      </div>
+                      <div className="text-sm font-semibold tabular-nums mt-0.5">
+                        {detail.quote.dy_12m_est !== null && detail.quote.dy_12m_est !== undefined
+                          ? `${detail.quote.dy_12m_est.toFixed(2).replace('.', ',')}%`
+                          : '—'}
+                      </div>
+                    </div>
+                  </section>
+                )}
 
                 {/* Gráfico de preço */}
                 {filteredHistory.length > 1 && (
