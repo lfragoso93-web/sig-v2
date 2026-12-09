@@ -98,6 +98,7 @@ async def backfill_canonical_snapshots_with_returns(
     treasury_ticker_cache: dict[str, str] = {}
     coverage_asset_id_cache: dict[str, int] = {}
     coverage_first_dates_cache: dict[int, date | None] = {}
+    coverage_actions_cache: dict[str, tuple] = {}
     snapshots_buffer: list[dict] = []
 
     async def _record_enriched_snapshot(
@@ -209,6 +210,7 @@ async def backfill_canonical_snapshots_with_returns(
             cursor,
             ticker_to_asset_id_cache=coverage_asset_id_cache,
             first_dates_cache=coverage_first_dates_cache,
+            actions_cache=coverage_actions_cache,
         )
         treasury_unresolved = decimal_value(
             totals.get("treasury_unresolved", 0)

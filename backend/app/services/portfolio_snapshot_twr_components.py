@@ -78,10 +78,30 @@ def _transaction_asset_type(tx: Transaction) -> AssetType:
 def build_open_quote_requirements(
     transactions: Iterable[Transaction],
     target_date: date,
+    *,
+    actions_by_ticker: Mapping[str, Iterable] | None = None,
 ) -> list[tuple[str, AssetType]]:
     """Retorna apenas posições abertas que dependem de cotação de mercado."""
     quantities: dict[str, Decimal] = defaultdict(lambda: _ZERO)
     asset_types: dict[str, AssetType] = {}
+
+    incorporation_extinguish_dates: dict[str, list[date]] = defaultdict(list)
+    if actions_by_ticker:
+        seen_events: set[tuple[str, date]] = set()
+        for actions in actions_by_ticker.values():
+            for action in actions:
+                spec = getattr(action, "incorporation_spec", None)
+                if spec is None:
+                    continue
+                ev_date = getattr(action, "event_date", None)
+                src_ticker = str(spec.get("source_ticker", "")).upper().strip()
+                if ev_date is not None and src_ticker and ev_date <= target_date:
+                    key = (src_ticker, ev_date)
+                    if key not in seen_events:
+                        seen_events.add(key)
+                        incorporation_extinguish_dates[src_ticker].append(ev_date)
+        for ev_dates in incorporation_extinguish_dates.values():
+            ev_dates.sort()
 
     for tx in transactions:
         if tx.date > target_date:
@@ -93,6 +113,24 @@ def build_open_quote_requirements(
             quantities[ticker] += quantity
         elif tx.operation == OperationType.sell:
             quantities[ticker] -= quantity
+
+    for src_ticker, ev_dates in incorporation_extinguish_dates.items():
+        if src_ticker not in quantities:
+            continue
+        last_extinguish = ev_dates[-1]
+        # Recalcula apenas movimentações posteriores à data efetiva da incorporação.
+        post_qty = _ZERO
+        for tx in transactions:
+            if tx.date > target_date:
+                break
+            if str(tx.ticker).upper().strip() != src_ticker or tx.date <= last_extinguish:
+                continue
+            qty = decimal_value(tx.quantity)
+            if tx.operation == OperationType.buy:
+                post_qty += qty
+            elif tx.operation == OperationType.sell:
+                post_qty -= qty
+        quantities[src_ticker] = post_qty
 
     return [
         (ticker, asset_types[ticker])

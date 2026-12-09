@@ -145,3 +145,34 @@ def test_incorporation_pending_settlement_tracks_pending_fraction() -> None:
     pending = rbrx_proj.pending_corporate_action_fractions[0]
     assert abs(pending.fractional_quantity - Decimal("0.525494982")) < Decimal("0.000001")
     assert abs((rbrx_proj.total_cost + pending.cost_basis_brl) - Decimal("813.60")) < Decimal("0.0001")
+
+
+def test_open_quote_requirements_excludes_incorporated_source_after_effective_date() -> None:
+    from app.services.portfolio_snapshot_twr_components import (
+        build_open_quote_requirements,
+    )
+    from app.services.silent_price_coverage_service import (
+        _is_in_pre_incorporation_suspension,
+    )
+
+    transactions = [
+        _tx(1, date(2025, 1, 3), "RBRF11", OperationType.buy, "120", "6.78"),
+        _tx(2, date(2025, 12, 1), "RBRX11", OperationType.buy, "8", "7.72"),
+    ]
+    action = _rbrf_rbrx_incorporation_action()
+    actions_by_ticker = {"RBRF11": (action,), "RBRX11": (action,)}
+
+    # Before effective_date (2025-11-26): RBRF11 is open, and inside B3 suspension window on 2025-10-15.
+    reqs_before = build_open_quote_requirements(
+        transactions, date(2025, 10, 15), actions_by_ticker=actions_by_ticker
+    )
+    assert [tk for tk, _ in reqs_before] == ["RBRF11"]
+    assert _is_in_pre_incorporation_suspension("RBRF11", date(2025, 10, 15), actions_by_ticker) is True
+    assert _is_in_pre_incorporation_suspension("RBRF11", date(2025, 6, 1), actions_by_ticker) is False
+
+    # On/after effective_date (2025-11-26, e.g. 2026-09-15): RBRF11 is extinguished -> NOT required!
+    reqs_after = build_open_quote_requirements(
+        transactions, date(2026, 9, 15), actions_by_ticker=actions_by_ticker
+    )
+    assert [tk for tk, _ in reqs_after] == ["RBRX11"]
+
