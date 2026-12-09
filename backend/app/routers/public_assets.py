@@ -155,18 +155,23 @@ async def public_asset_overview(
     if asset is None:
         raise HTTPException(status_code=404, detail=f"Ativo '{normalized}' não encontrado.")
 
-    # Histórico de preços (últimos 252 pregões)
+    # Histórico de preços (últimos 252 dias úteis, deduplicado por data)
     price_res = await db.execute(
-        select(AssetPrice.date, AssetPrice.close)
+        select(AssetPrice.timestamp, AssetPrice.close)
         .where(AssetPrice.asset_id == asset.id, AssetPrice.close.is_not(None))
-        .order_by(desc(AssetPrice.date))
-        .limit(252)
+        .order_by(desc(AssetPrice.timestamp))
+        .limit(400)
     )
-    price_rows = list(reversed(price_res.all()))
+    by_day: dict[str, float] = {}
+    for row in price_res.all():
+        if row.timestamp is None or row.close is None:
+            continue
+        day_iso = row.timestamp.date().isoformat()
+        if day_iso not in by_day:
+            by_day[day_iso] = float(row.close)
     price_history = [
-        {"date": row.date.isoformat(), "close": float(row.close)}
-        for row in price_rows
-        if row.close is not None
+        {"date": d, "close": by_day[d]}
+        for d in sorted(by_day.keys())[-252:]
     ]
 
     latest_price = price_history[-1]["close"] if price_history else None
@@ -190,8 +195,8 @@ async def public_asset_overview(
         {
             "ex_date": d.ex_date.isoformat() if d.ex_date else None,
             "payment_date": d.payment_date.isoformat() if d.payment_date else None,
-            "amount_per_share": float(d.amount_per_share) if d.amount_per_share is not None else None,
-            "dividend_type": str(getattr(d, "dividend_type", None) or getattr(d, "type", "") or ""),
+            "amount_per_share": float(d.value_per_unit) if d.value_per_unit is not None else None,
+            "dividend_type": str(getattr(d.dividend_type, "value", d.dividend_type) or ""),
         }
         for d in div_res.scalars().all()
     ]

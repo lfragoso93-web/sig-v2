@@ -219,7 +219,7 @@ async def reconcile(
             fractional_policy="CASH_SETTLEMENT",
             fractional_settlement_price=FRACTION_AUCTION_PRICE_BRL,
             cash_treatment="ISSUER_AUCTION_SETTLEMENT",
-            notes="Incorporação oficial RBRF11 -> RBRX11 validada com Fato Relevante BTG/RBR.",
+            effective_date=EFFECTIVE_DATE,
         )
         db.add(evidence)
         await db.flush()
