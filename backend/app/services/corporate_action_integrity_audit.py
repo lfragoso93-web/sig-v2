@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -19,7 +19,7 @@ class SymbolicCorporateEventFinding:
     portfolio_id: int
     portfolio_name: str
     transaction_id: int
-    date: date
+    date: datetime.date
     ticker: str
     operation: str
     quantity: Decimal
