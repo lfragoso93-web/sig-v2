@@ -385,6 +385,7 @@ def expand_incorporation_movements(
             str(leg["destination_isin"]): leg for leg in spec["legs"]
         }
         resolution = action.fractional_resolution
+        gross_amount_consumed = False
 
         for dest_isin, dest_qty, dest_cost in projection.destinations:
             leg_meta = legs_by_isin[dest_isin]
@@ -402,30 +403,45 @@ def expand_incorporation_movements(
                     frac_cost = dest_cost * frac_ratio
                     credit_qty = whole_qty
                     credit_cost = dest_cost - frac_cost
-                    if resolution.settlement_gross_amount_brl is not None:
-                        gross = Decimal(str(resolution.settlement_gross_amount_brl))
-                        unit_price = gross / frac_qty
-                    elif resolution.settlement_price is not None:
-                        unit_price = Decimal(str(resolution.settlement_price))
-                        gross = frac_qty * unit_price
-                    else:
-                        unit_price = Decimal(0)
-                        gross = Decimal(0)
-                    if gross > 0:
-                        cash_flows_by_ticker[dest_ticker].append(
-                            CanonicalCorporateActionCashFlow(
+                    effective_cash_date = resolution.settlement_date or action.event_date
+                    if effective_cash_date > target_date:
+                        pending_by_ticker[dest_ticker].append(
+                            PendingCorporateActionFraction(
                                 source_event_id=action.source_event_id,
-                                event_date=resolution.settlement_date or action.event_date,
+                                event_date=action.event_date,
                                 fractional_quantity=frac_qty,
-                                unit_settlement_price_brl=unit_price,
-                                gross_amount_brl=gross,
-                                cash_treatment=str(
-                                    resolution.cash_treatment or "ISSUER_AUCTION_SETTLEMENT"
-                                ),
                                 cost_basis_brl=frac_cost,
-                                realized_pnl_brl=gross - frac_cost,
                             )
                         )
+                    else:
+                        if (
+                            resolution.settlement_gross_amount_brl is not None
+                            and not gross_amount_consumed
+                        ):
+                            gross = Decimal(str(resolution.settlement_gross_amount_brl))
+                            unit_price = gross / frac_qty
+                            gross_amount_consumed = True
+                        elif resolution.settlement_price is not None:
+                            unit_price = Decimal(str(resolution.settlement_price))
+                            gross = frac_qty * unit_price
+                        else:
+                            unit_price = Decimal(0)
+                            gross = Decimal(0)
+                        if gross > 0:
+                            cash_flows_by_ticker[dest_ticker].append(
+                                CanonicalCorporateActionCashFlow(
+                                    source_event_id=action.source_event_id,
+                                    event_date=effective_cash_date,
+                                    fractional_quantity=frac_qty,
+                                    unit_settlement_price_brl=unit_price,
+                                    gross_amount_brl=gross,
+                                    cash_treatment=str(
+                                        resolution.cash_treatment or "ISSUER_AUCTION_SETTLEMENT"
+                                    ),
+                                    cost_basis_brl=frac_cost,
+                                    realized_pnl_brl=gross - frac_cost,
+                                )
+                            )
                 elif frac_qty > 0 and resolution.policy == FractionalResolutionPolicy.PENDING_SETTLEMENT:
                     frac_ratio = frac_qty / dest_qty
                     frac_cost = dest_cost * frac_ratio
@@ -440,8 +456,10 @@ def expand_incorporation_movements(
                         )
                     )
 
+            movements_by_ticker.setdefault(dest_ticker, [])
+            metadata_by_ticker.setdefault(dest_ticker, (dest_asset_type, False))
             if credit_qty > 0:
-                movements_by_ticker.setdefault(dest_ticker, []).append(
+                movements_by_ticker[dest_ticker].append(
                     PositionMovement(
                         movement_date=action.event_date,
                         kind=PositionMovementKind.BUY,
@@ -455,7 +473,6 @@ def expand_incorporation_movements(
                         corporate_action_event_id=action.source_event_id,
                     )
                 )
-                metadata_by_ticker.setdefault(dest_ticker, (dest_asset_type, False))
 
     return IncorporationProjectionResult(
         cash_flows_by_ticker={

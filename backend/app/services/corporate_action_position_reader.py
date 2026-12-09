@@ -451,6 +451,29 @@ async def load_global_corporate_actions_by_ticker(
 
     asset_types_by_ticker: dict[str, str] = {}
     if leg_tickers:
+        discovered_dest_tickers = sorted(leg_tickers - set(normalized_tickers))
+        if discovered_dest_tickers:
+            followup_result = await db.execute(
+                select(
+                    CorporateEvent,
+                    CorporateEventReconciliationEvidence,
+                )
+                .outerjoin(
+                    CorporateEventReconciliationEvidence,
+                    CorporateEventReconciliationEvidence.corporate_event_id
+                    == CorporateEvent.id,
+                )
+                .where(
+                    CorporateEvent.portfolio_id.is_(None),
+                    CorporateEvent.ticker.in_(discovered_dest_tickers),
+                )
+            )
+            existing_ids = {int(ev.id) for ev, _ in rows}
+            for ev, evid in followup_result.all():
+                if int(ev.id) not in existing_ids:
+                    rows.append((ev, evid))
+                    existing_ids.add(int(ev.id))
+
         leg_assets_result = await db.execute(
             select(Asset.ticker, Asset.asset_type).where(
                 func.upper(func.trim(Asset.ticker)).in_(leg_tickers)

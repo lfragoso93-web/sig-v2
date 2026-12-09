@@ -383,12 +383,34 @@ async def reconcile_portfolio_corporate_fraction_settlements(
     eligible_event_ids: set[str] = set()
 
     if affected_tickers:
+        actions_by_ticker = await load_global_corporate_actions_by_ticker(
+            db,
+            affected_tickers,
+        )
+        expanded_tickers = set(affected_tickers)
+        for ticker_actions in actions_by_ticker.values():
+            for action in ticker_actions:
+                incorp_spec = getattr(action, "incorporation_spec", None)
+                if incorp_spec is not None:
+                    src_t = str(incorp_spec.get("source_ticker", "")).strip().upper()
+                    if src_t:
+                        expanded_tickers.add(src_t)
+                    for leg in incorp_spec.get("legs", ()):
+                        dst_t = str(leg.get("destination_ticker", "")).strip().upper()
+                        if dst_t:
+                            expanded_tickers.add(dst_t)
+        if len(expanded_tickers) > len(affected_tickers):
+            actions_by_ticker = await load_global_corporate_actions_by_ticker(
+                db,
+                sorted(expanded_tickers),
+            )
+
         try:
             tx_result = await db.execute(
                 select(Transaction)
                 .where(
                     Transaction.portfolio_id == portfolio_id,
-                    func.upper(func.trim(Transaction.ticker)).in_(affected_tickers),
+                    func.upper(func.trim(Transaction.ticker)).in_(sorted(expanded_tickers)),
                 )
                 .order_by(Transaction.date.asc(), Transaction.id.asc())
             )
@@ -401,10 +423,6 @@ async def reconcile_portfolio_corporate_fraction_settlements(
             return [], None
 
         if transactions:
-            actions_by_ticker = await load_global_corporate_actions_by_ticker(
-                db,
-                affected_tickers,
-            )
             timelines = project_transaction_timelines(
                 transactions=transactions,
                 actions_by_ticker=actions_by_ticker,

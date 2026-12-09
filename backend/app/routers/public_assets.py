@@ -254,14 +254,6 @@ async def public_asset_overview(
             "international_profile",
             "dividend_metrics",
         )
-        has_cached = isinstance(enrichment, dict) and any(
-            isinstance(enrichment.get(b), dict) and enrichment.get(b)
-            for b in indicator_buckets
-        )
-        if not has_cached:
-            enrichment = await asset_enrichment_service.get_asset_enrichment(
-                asset.ticker, asset_type=asset_type_val, db=db
-            )
         if isinstance(enrichment, dict):
             for bucket in indicator_buckets:
                 block = enrichment.get(bucket)

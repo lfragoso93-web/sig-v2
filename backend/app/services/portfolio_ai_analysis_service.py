@@ -1697,15 +1697,15 @@ class PortfolioAiAnalysisService:
         from app.services.irpf_report_service import generate_irpf_report
 
         report = await generate_irpf_report(self.db, portfolio_id, user_id, ano)
-        bens = getattr(report, "bens_e_direitos", None) or (report.get("bens_e_direitos", []) if isinstance(report, dict) else [])
-        rv = getattr(report, "renda_variavel_mensal", None) or (report.get("renda_variavel_mensal", []) if isinstance(report, dict) else [])
-        isentos = getattr(report, "rendimentos_isentos", None) or (report.get("rendimentos_isentos", []) if isinstance(report, dict) else [])
-        exclusivos = getattr(report, "rendimentos_tributacao_exclusiva", None) or (report.get("rendimentos_tributacao_exclusiva", []) if isinstance(report, dict) else [])
+        bens = getattr(report, "bens_direitos", None) or (report.get("bens_direitos", []) if isinstance(report, dict) else [])
+        rv = getattr(report, "ganhos_mensais", None) or (report.get("ganhos_mensais", []) if isinstance(report, dict) else [])
+        isentos = getattr(report, "dividendos", None) or (report.get("dividendos", []) if isinstance(report, dict) else [])
+        exclusivos = getattr(report, "jcp", None) or (report.get("jcp", []) if isinstance(report, dict) else [])
 
         total_darf = 0.0
         darf_months: list[str] = []
         for item in rv or []:
-            darf_val = float(_get_field(item, "darf_a_pagar", 0.0) or _get_field(item, "imposto_devido", 0.0) or 0.0)
+            darf_val = float(_get_field(item, "ir_a_recolher", 0.0) or 0.0)
             if darf_val > 0:
                 total_darf += darf_val
                 mes = _get_field(item, "mes", "")
