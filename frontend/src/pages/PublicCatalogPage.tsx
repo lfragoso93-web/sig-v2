@@ -79,35 +79,72 @@ const ASSET_CLASS_FILTERS = [
 
 const POPULAR_TICKERS = ['PETR4', 'VALE3', 'ITUB4', 'MXRF11', 'HGLG11', 'BOVA11', 'IVVB11', 'AAPL']
 
-const FUNDAMENTAL_LABELS: Record<string, { label: string; kind: 'pct' | 'num' | 'money' | 'text' }> = {
+const FUNDAMENTAL_LABELS: Record<string, { label: string; kind: 'pct' | 'num' | 'money' | 'int' | 'text' }> = {
+  pe: { label: 'P/L', kind: 'num' },
   pe_ratio: { label: 'P/L', kind: 'num' },
   p_l: { label: 'P/L', kind: 'num' },
+  pb: { label: 'P/VP', kind: 'num' },
+  pvp: { label: 'P/VP', kind: 'num' },
   pb_ratio: { label: 'P/VP', kind: 'num' },
   p_vp: { label: 'P/VP', kind: 'num' },
-  dividend_yield: { label: 'Dividend Yield', kind: 'pct' },
+  dividend_yield: { label: 'Dividend Yield (12m)', kind: 'pct' },
+  dividend_yield_1m: { label: 'DY (último mês)', kind: 'pct' },
   dy_12m: { label: 'DY (12m)', kind: 'pct' },
+  total_paid_12m: { label: 'Proventos pagos (12m)', kind: 'money' },
+  payments_count_12m: { label: 'Pagamentos (12m)', kind: 'int' },
+  last_payment_date: { label: 'Último pagamento', kind: 'text' },
+  frequency: { label: 'Frequência', kind: 'text' },
   roe: { label: 'ROE', kind: 'pct' },
+  roa: { label: 'ROA', kind: 'pct' },
   roic: { label: 'ROIC', kind: 'pct' },
   net_margin: { label: 'Margem Líquida', kind: 'pct' },
+  operating_margin: { label: 'Margem Operacional', kind: 'pct' },
+  gross_margin: { label: 'Margem Bruta', kind: 'pct' },
   ebitda_margin: { label: 'Margem EBITDA', kind: 'pct' },
   net_debt_to_ebitda: { label: 'Dív. Líq. / EBITDA', kind: 'num' },
+  enterprise_to_ebitda: { label: 'EV / EBITDA', kind: 'num' },
   ev_ebitda: { label: 'EV / EBITDA', kind: 'num' },
+  eps: { label: 'LPA', kind: 'money' },
   lpa: { label: 'LPA', kind: 'money' },
+  book_value: { label: 'VPA', kind: 'money' },
   vpa: { label: 'VPA', kind: 'money' },
+  nav_per_share: { label: 'Valor Patrimonial / Cota', kind: 'money' },
+  peg_ratio: { label: 'PEG Ratio', kind: 'num' },
+  beta: { label: 'Beta', kind: 'num' },
+  market_cap: { label: 'Valor de Mercado', kind: 'money' },
+  enterprise_value: { label: 'Enterprise Value', kind: 'money' },
+  net_revenue: { label: 'Receita Líquida', kind: 'money' },
+  net_income: { label: 'Lucro Líquido', kind: 'money' },
+  ebitda: { label: 'EBITDA', kind: 'money' },
+  net_debt: { label: 'Dívida Líquida', kind: 'money' },
+  total_debt: { label: 'Dívida Bruta', kind: 'money' },
+  free_cash_flow: { label: 'Fluxo de Caixa Livre', kind: 'money' },
   vacancy_rate: { label: 'Vacância', kind: 'pct' },
   physical_vacancy: { label: 'Vacância Física', kind: 'pct' },
   financial_vacancy: { label: 'Vacância Financeira', kind: 'pct' },
   last_dividend: { label: 'Último Provento', kind: 'money' },
-  market_cap: { label: 'Valor de Mercado', kind: 'money' },
   patrimonio_liquido: { label: 'Patrimônio Líquido', kind: 'money' },
   net_worth: { label: 'Patrimônio Líquido', kind: 'money' },
+  share_holders: { label: 'Cotistas', kind: 'int' },
+  shares_outstanding: { label: 'Cotas Emitidas', kind: 'int' },
+  properties_count: { label: 'Imóveis', kind: 'int' },
+  total_area_m2: { label: 'Área Bruta Locável (m²)', kind: 'int' },
+  employees: { label: 'Funcionários', kind: 'int' },
+  sector: { label: 'Setor', kind: 'text' },
+  industry: { label: 'Indústria', kind: 'text' },
   segment: { label: 'Segmento', kind: 'text' },
+  segment_type: { label: 'Tipo de Fundo', kind: 'text' },
+  management_type: { label: 'Gestão', kind: 'text' },
   administrator: { label: 'Administrador', kind: 'text' },
+  administrator_name: { label: 'Administrador', kind: 'text' },
   manager: { label: 'Gestor', kind: 'text' },
+  cnpj: { label: 'CNPJ', kind: 'text' },
   expense_ratio: { label: 'Taxa de Adm.', kind: 'pct' },
   indexer: { label: 'Indexador', kind: 'text' },
   maturity_date: { label: 'Vencimento', kind: 'text' },
 }
+
+const SKIP_GRID_KEYS = new Set(['description', 'website', 'administrator_cnpj'])
 
 function formatCurrency(val: number | null | undefined, currency = 'BRL') {
   if (val === null || val === undefined || Number.isNaN(val)) return '—'
@@ -132,10 +169,15 @@ function formatFundamental(key: string, value: string | number | boolean, curren
     if (typeof value === 'number') return value.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
     return String(value)
   }
-  if (meta.kind === 'text' || typeof value === 'string') return String(value)
+  if (meta.kind === 'text' || typeof value === 'string') {
+    if (key === 'last_payment_date') return formatDateBr(String(value))
+    return String(value)
+  }
+  if (meta.kind === 'int') {
+    return Math.round(value).toLocaleString('pt-BR')
+  }
   if (meta.kind === 'pct') {
-    const num = Math.abs(value) <= 1.5 && key !== 'dividend_yield' && key !== 'dy_12m' ? value * 100 : value
-    return `${num.toFixed(2).replace('.', ',')}%`
+    return `${value.toFixed(2).replace('.', ',')}%`
   }
   if (meta.kind === 'money') {
     if (Math.abs(value) >= 1_000_000_000) {
@@ -694,34 +736,53 @@ export default function PublicAssetsPage() {
                   </section>
                 )}
 
-                {/* Indicadores básicos */}
-                {Object.keys(detail.fundamentals).length > 0 && (
+                {/* Indicadores fundamentalistas */}
+                {Object.keys(detail.fundamentals).filter((k) => !SKIP_GRID_KEYS.has(k)).length > 0 && (
                   <section
                     className="rounded-lg border p-5 space-y-3"
                     style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}
                   >
-                    <h2 className="text-sm font-semibold">Indicadores Básicos</h2>
+                    <h2 className="text-sm font-semibold">Indicadores Fundamentalistas</h2>
                     <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                      {Object.entries(detail.fundamentals).map(([key, val]) => (
-                        <div
-                          key={key}
-                          className="rounded-md border p-3"
-                          style={{
-                            background: 'var(--color-surface-2)',
-                            borderColor: 'var(--color-border)',
-                          }}
-                        >
-                          <dt className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
-                            {FUNDAMENTAL_LABELS[key]?.label ?? key}
-                          </dt>
-                          <dd className="text-sm font-semibold tabular-nums mt-0.5">
-                            {formatFundamental(key, val, detail.asset.currency)}
-                          </dd>
-                        </div>
-                      ))}
+                      {Object.entries(detail.fundamentals)
+                        .filter(([key]) => !SKIP_GRID_KEYS.has(key))
+                        .map(([key, val]) => (
+                          <div
+                            key={key}
+                            className="rounded-md border p-3"
+                            style={{
+                              background: 'var(--color-surface-2)',
+                              borderColor: 'var(--color-border)',
+                            }}
+                          >
+                            <dt className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                              {FUNDAMENTAL_LABELS[key]?.label ?? key}
+                            </dt>
+                            <dd className="text-sm font-semibold tabular-nums mt-0.5 break-words">
+                              {formatFundamental(key, val, detail.asset.currency)}
+                            </dd>
+                          </div>
+                        ))}
                     </dl>
                   </section>
                 )}
+
+                {/* Descrição / Perfil institucional */}
+                {typeof detail.fundamentals.description === 'string' &&
+                  detail.fundamentals.description.trim().length > 0 && (
+                    <section
+                      className="rounded-lg border p-5 space-y-2.5"
+                      style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}
+                    >
+                      <h2 className="text-sm font-semibold">Sobre {detail.asset.ticker}</h2>
+                      <p
+                        className="text-xs sm:text-sm leading-relaxed whitespace-pre-line"
+                        style={{ color: 'var(--color-text-muted)' }}
+                      >
+                        {detail.fundamentals.description}
+                      </p>
+                    </section>
+                  )}
 
                 {/* Proventos */}
                 {detail.dividends.length > 0 && (
