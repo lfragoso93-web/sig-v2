@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: deploy-oci-staging
+  group: oci-staging-mutation
   cancel-in-progress: false
 
 permissions:

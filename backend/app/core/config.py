@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     APP_BRANCH: str = ""
     APP_COMMIT_SHA: str = ""
     REAL_DATASET_REFERENCE: str = ""
+    ENABLE_SCHEDULER: bool = True
     ENABLE_BOOT_MARKET_SYNC: bool = False
     ENABLE_DAILY_BENCHMARK_SYNC: bool = True
     ADMIN_BACKUP_RETENTION_HOURS: int = 24

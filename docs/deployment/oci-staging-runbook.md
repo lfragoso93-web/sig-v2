@@ -1,6 +1,6 @@
 # SGI v2 — Ambiente de Staging na OCI (`stable-15jun`)
 
-> Última atualização: 08/12/2026
+> Última atualização: 13/12/2026
 
 > [!IMPORTANT]
 > **Regra Obrigatória de Governança:** o ambiente local Windows/Docker foi descontinuado. Todo e qualquer desenvolvimento e validação devem ser feitos diretamente nesta máquina de **Staging OCI** (`sgi-staging-a1-01`, branch `stable-15jun`), utilizando um checkout de trabalho separado (ex.: `/home/ubuntu/work/sig-v2`) enquanto `/opt/sig-v2` permanece reservado ao runtime implantado pelo `Deploy to OCI Staging` (que também aborta caso detecte alterações não commitadas). Somente após validado em Staging a entrega é promovida para a máquina de produção (`sgi-prod-a1-01`) por meio de Pull Request para `main`.
@@ -25,8 +25,8 @@ O ambiente de **Staging** replica a arquitetura de produção (ARM64, Docker Com
 
 - **URL pública:** `https://sgi-staging.lfconsultoria.dpdns.org` (protegida pelas mesmas regras WAF gratuitas da Cloudflare: métodos HTTP, auth malformada, threat score e geo-challenge fora do Brasil exceto `GET /api/health`).
 - **E-mail desativado:** `SMTP_USER` e `SMTP_PASSWORD` permanecem vazios no `/opt/sig-v2/.env` de Staging para garantir que nenhum e-mail transacional ou alerta de proventos seja enviado aos usuários a partir de Staging.
-- **Bootstrap automático desativado:** `ENABLE_BOOT_MARKET_SYNC=false`.
-- **Banco isolado:** volume PostgreSQL próprio na VM `sgi-staging-a1-01`, sem qualquer conexão de escrita com a produção.
+- **Consultas automáticas a conectores desativadas:** `docker-compose.staging.yml` força `ENABLE_SCHEDULER=false`, `ENABLE_BOOT_MARKET_SYNC=false`, `ENABLE_DAILY_BENCHMARK_SYNC=false` e `ENABLE_B3_MARKET_CALENDAR_MONTHLY_AUDIT=false` (sobrescrevendo o `.env`), impedindo que Staging consuma cotas/rate-limits de provedores externos (BRAPI, B3, Yahoo, BCB, Tesouro, CoinGecko).
+- **Banco isolado:** volume PostgreSQL próprio na VM `sgi-staging-a1-01`, sem qualquer conexão de escrita com a produção, atualizado diariamente ao fim do dia a partir de um dump somente leitura da produção.
 
 ---
 
@@ -39,7 +39,13 @@ O ambiente de **Staging** replica a arquitetura de produção (ARM64, Docker Com
 
 ---
 
-## 4. Re-clonar Banco de Produção para Staging (sob demanda)
+## 4. Sincronização Diária do Banco de Produção para Staging
+
+- **Automação diária (fim do dia):** Workflow `.github/workflows/sync-prod-db-to-staging.yml` (`Sync Production DB to Staging`), agendado para **02:30 UTC (23:30 BRT)** — logo após os fechamentos diários e a reconciliação TWR das 23:05 em produção — e também acionável manualmente via `workflow_dispatch`.
+- **Fluxo seguro:** gera `pg_dump -Fc` somente leitura em `sgi-prod-a1-01` via stream SSH (zero escrita na VM de produção), valida cabeçalho `PGDMP` e SHA-256, transfere para Staging, para o container `backend`, executa `pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction --exit-on-error`, limpa o Redis (`FLUSHDB`), rotaciona `SECRET_KEY` no `.env` de Staging (invalidando todos os access/refresh JWTs emitidos antes do restore), recria o `backend` (aplicando migrations `runtime-safe` de `stable-15jun` quando houver), confirma `ENABLE_SCHEDULER=false` e valida `scripts/oci_smoke_test.sh`. Ambos os workflows de Staging compartilham o mesmo `concurrency.group` (`oci-staging-mutation`).
+- **Nota sobre cron no GitHub Actions:** agendamentos `schedule` rodam automaticamente a partir da branch padrão (`main`); enquanto estiver apenas em `stable-15jun`, o workflow pode ser executado sob demanda via `workflow_dispatch`.
+
+### Re-clonar manualmente sob demanda
 
 A operação realiza apenas leitura (`pg_dump -Fc`) na produção e restaura no PostgreSQL isolado de Staging:
 

@@ -262,7 +262,7 @@ O SGI adota Inteligência Artificial de ponta de forma estruturada, ética e det
 
 ## 7. Orquestração Assíncrona e Automações de Segundo Plano
 
-As tarefas em lote e rotinas de manutenção periódica são gerenciadas pelo **APScheduler** no fuso horário de Brasília (`America/Sao_Paulo`). Para viabilizar execução confiável em contêineres e alta disponibilidade sem concorrência destrutiva, cada tarefa utiliza **travas distribuídas em Redis (`distributed_job_lock`)** com tempos de expiração (TTL) seguros.
+As tarefas em lote e rotinas de manutenção periódica são gerenciadas pelo **APScheduler** no fuso horário de Brasília (`America/Sao_Paulo`), controladas pela flag `ENABLE_SCHEDULER` (ativa em produção e desativada em Staging via `docker-compose.staging.yml`, onde o banco é sincronizado diariamente a partir da produção às 23h30 BRT via `.github/workflows/sync-prod-db-to-staging.yml` para evitar consultas duplicadas nos conectores externos). Para viabilizar execução confiável em contêineres e alta disponibilidade sem concorrência destrutiva, cada tarefa utiliza **travas distribuídas em Redis (`distributed_job_lock`)** com tempos de expiração (TTL) seguros.
 
 ### 7.1 Inventário de Tarefas Agendadas em Produção
 
