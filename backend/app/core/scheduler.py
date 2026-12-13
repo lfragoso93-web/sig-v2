@@ -67,6 +67,13 @@ def start_scheduler() -> None:
       de preço por data, nunca a jobs amplos de domínio;
     - snapshots/TWR são manutenção local e não consultam providers.
     """
+    if not settings.ENABLE_SCHEDULER:
+        scheduler.remove_all_jobs()
+        logger.info(
+            "[scheduler] Scheduler desabilitado (ENABLE_SCHEDULER=false) — "
+            "nenhum job agendado será registrado ou iniciado."
+        )
+        return
 
     (intraday_full_hour,) = _intraday_quote_triggers()
 

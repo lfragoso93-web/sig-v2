@@ -140,7 +140,7 @@ Configurado em `backend/app/core/scheduler.py` via APScheduler no fuso horário 
 | **22:00 (dias úteis)** | `sync_corporate_events_daily` | Sincronização noturna de eventos corporativos (splits, grupamentos) | Redis lock (TTL 21600s) |
 | **Dia 01 às 08:15** | `audit_b3_market_calendar_monthly` | Auditoria read-only da fonte oficial do calendário de feriados da B3 | Redis lock (TTL 300s) |
 
-> **Controle Manual e Histórico:** O painel administrativo do SuperAdmin permite disparar qualquer job manualmente sob demanda (`POST /api/v1/admin/scheduler/{job_id}/run`) e consultar o histórico recente com timestamps, status e tempos de execução (`GET /api/v1/admin/scheduler/{job_id}/history`).
+> **Controle Manual, Histórico e Isolamento em Staging:** O painel administrativo do SuperAdmin permite disparar qualquer job manualmente sob demanda (`POST /api/v1/admin/scheduler/{job_id}/run`) e consultar o histórico recente com timestamps, status e tempos de execução (`GET /api/v1/admin/scheduler/{job_id}/history`). A flag `ENABLE_SCHEDULER` (padrão `true`) permite desligar totalmente o APScheduler; em Staging (`docker-compose.staging.yml`), `ENABLE_SCHEDULER=false` evita consultas a conectores externos e o banco é atualizado diariamente via `.github/workflows/sync-prod-db-to-staging.yml`.
 
 ---
 

@@ -456,3 +456,30 @@ async def test_daily_close_runs_daily_and_uses_zero_end_grace(monkeypatch) -> No
         assert weekend_call["tickers"] == {"BTC"}
     finally:
         scheduler.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_scheduler_does_not_start_or_register_jobs_when_disabled(
+    monkeypatch,
+) -> None:
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
+    scheduler.remove_all_jobs()
+    monkeypatch.setattr(scheduler_module.settings, "ENABLE_SCHEDULER", False)
+
+    start_scheduler()
+
+    assert not scheduler.running
+    assert scheduler.get_jobs() == []
+
+
+def test_staging_compose_disables_all_automatic_provider_queries() -> None:
+    from pathlib import Path
+
+    compose_path = Path(__file__).resolve().parents[2] / "docker-compose.staging.yml"
+    content = compose_path.read_text(encoding="utf-8")
+
+    assert 'ENABLE_SCHEDULER: "false"' in content
+    assert 'ENABLE_BOOT_MARKET_SYNC: "false"' in content
+    assert 'ENABLE_DAILY_BENCHMARK_SYNC: "false"' in content
+    assert 'ENABLE_B3_MARKET_CALENDAR_MONTHLY_AUDIT: "false"' in content

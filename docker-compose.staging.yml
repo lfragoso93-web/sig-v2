@@ -1,8 +1,14 @@
 # Staging runtime identity override for OCI Staging (stable-15jun).
 # Layered after docker-compose.oci.yml so production stays fail-closed on main
-# while Staging declares ENVIRONMENT=staging and APP_BRANCH=stable-15jun.
+# while Staging declares ENVIRONMENT=staging, APP_BRANCH=stable-15jun and
+# disables all scheduled/boot external provider queries (the Staging database
+# is refreshed nightly from production instead).
 services:
   backend:
     environment:
       ENVIRONMENT: staging
       APP_BRANCH: ${APP_BRANCH:-stable-15jun}
+      ENABLE_SCHEDULER: "false"
+      ENABLE_BOOT_MARKET_SYNC: "false"
+      ENABLE_DAILY_BENCHMARK_SYNC: "false"
+      ENABLE_B3_MARKET_CALENDAR_MONTHLY_AUDIT: "false"

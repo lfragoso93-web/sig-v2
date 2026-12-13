@@ -85,7 +85,7 @@ No cadastro de Renda Fixa, o nome do título inclui o emissor, o tipo do produto
 
 ## Branches e releases
 
-- OCI/staging (`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`): ambiente oficial de desenvolvimento e validacao na branch `stable-15jun`, com replica isolada do banco e deploy automatico apos CI aprovado.
+- OCI/staging (`sgi-staging-a1-01`, `https://sgi-staging.lfconsultoria.dpdns.org`): ambiente oficial de desenvolvimento e validacao na branch `stable-15jun`, com replica isolada do banco, scheduler/consultas externas desativadas (`ENABLE_SCHEDULER=false` em `docker-compose.staging.yml`), sincronizacao diaria noturna do banco de producao (`.github/workflows/sync-prod-db-to-staging.yml`, 23:30 BRT) e deploy automatico apos CI aprovado.
 - OCI/producao (`sgi-prod-a1-01`, `https://sgi.lfconsultoria.dpdns.org`): branch `main`.
 - Alteracoes chegam a `main` somente por Pull Request a partir de `stable-15jun` ja validada em Staging; push direto em `main` e proibido.
 - Apos merge e CI aprovado para o push em `main`, GitHub Actions executa deploy automatico no SHA exato, cria backup pre-deploy e valida saude, smoke, certificacao e `/ready`.

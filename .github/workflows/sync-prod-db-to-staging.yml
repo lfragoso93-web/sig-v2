@@ -1,0 +1,187 @@
+name: Sync Production DB to Staging
+
+# ─────────────────────────────────────────────────────────────────────────────
+# DISPAROS
+# • schedule (02:30 UTC = 23:30 BRT) → após fechamentos diários e reconciliação
+#   TWR das 23:05 em produção, clona o banco (somente leitura) para Staging.
+# • workflow_dispatch → sincronização manual sob demanda.
+# ─────────────────────────────────────────────────────────────────────────────
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-prod-db-to-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync-prod-to-staging:
+    name: Read-only pg_dump from Production and atomic restore in Staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Clone Production PostgreSQL to Staging via SSH
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_STAGING_HOST: ${{ secrets.OCI_STAGING_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_SSH_PORT: ${{ secrets.OCI_SSH_PORT || 22 }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          if [ -z "${OCI_HOST}" ] || [ -z "${OCI_STAGING_HOST}" ] || [ -z "${OCI_USER}" ] || [ -z "${OCI_SSH_KEY}" ]; then
+            echo "[sync-prod-to-staging] ERRO: secrets OCI obrigatórios ausentes." >&2
+            exit 1
+          fi
+
+          if [ "${OCI_HOST}" = "${OCI_STAGING_HOST}" ]; then
+            echo "[sync-prod-to-staging] ERRO: OCI_HOST e OCI_STAGING_HOST não podem ser iguais." >&2
+            exit 1
+          fi
+
+          WORK_DIR="$(mktemp -d)"
+          KEY_FILE="${WORK_DIR}/oci_key"
+          KNOWN_HOSTS="${WORK_DIR}/known_hosts"
+          DUMP_FILE="${WORK_DIR}/prod_for_staging.dump"
+          cleanup() {
+            rm -rf -- "${WORK_DIR}"
+          }
+          trap cleanup EXIT
+
+          printf '%s\n' "${OCI_SSH_KEY}" > "${KEY_FILE}"
+          chmod 600 "${KEY_FILE}"
+
+          ssh-keyscan -p "${OCI_SSH_PORT}" -H "${OCI_HOST}" >> "${KNOWN_HOSTS}" 2>/dev/null
+          ssh-keyscan -p "${OCI_SSH_PORT}" -H "${OCI_STAGING_HOST}" >> "${KNOWN_HOSTS}" 2>/dev/null
+          chmod 600 "${KNOWN_HOSTS}"
+
+          SSH_OPTS=(
+            -i "${KEY_FILE}"
+            -p "${OCI_SSH_PORT}"
+            -o "BatchMode=yes"
+            -o "UserKnownHostsFile=${KNOWN_HOSTS}"
+            -o "StrictHostKeyChecking=yes"
+            -o "ServerAliveInterval=30"
+            -o "ServerAliveCountMax=6"
+          )
+
+          echo "==> 1/3 Gerando pg_dump somente leitura em produção..."
+          ssh "${SSH_OPTS[@]}" "${OCI_USER}@${OCI_HOST}" \
+            'docker exec sig-v2-db-1 sh -c '\''pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc'\''' \
+            > "${DUMP_FILE}"
+
+          if [ ! -s "${DUMP_FILE}" ]; then
+            echo "[sync-prod-to-staging] ERRO: dump gerado está vazio." >&2
+            exit 1
+          fi
+
+          if ! head -c 5 "${DUMP_FILE}" | grep -q '^PGDMP$'; then
+            echo "[sync-prod-to-staging] ERRO: arquivo gerado não possui cabeçalho PGDMP válido." >&2
+            exit 1
+          fi
+
+          DUMP_SHA256="$(sha256sum "${DUMP_FILE}" | awk '{print $1}')"
+          DUMP_SIZE="$(wc -c < "${DUMP_FILE}")"
+          echo "==> Dump validado (${DUMP_SIZE} bytes, sha256=${DUMP_SHA256})."
+
+          echo "==> 2/3 Transferindo dump para Staging..."
+          REMOTE_DUMP="$(ssh "${SSH_OPTS[@]}" "${OCI_USER}@${OCI_STAGING_HOST}" \
+            'umask 077 && mktemp /tmp/sgi_prod_for_staging.XXXXXX.dump')"
+
+          scp -i "${KEY_FILE}" \
+            -P "${OCI_SSH_PORT}" \
+            -o "BatchMode=yes" \
+            -o "UserKnownHostsFile=${KNOWN_HOSTS}" \
+            -o "StrictHostKeyChecking=yes" \
+            "${DUMP_FILE}" \
+            "${OCI_USER}@${OCI_STAGING_HOST}:${REMOTE_DUMP}"
+
+          echo "==> 3/3 Restaurando banco atomicamente em Staging e validando saúde..."
+          ssh "${SSH_OPTS[@]}" "${OCI_USER}@${OCI_STAGING_HOST}" \
+            "REMOTE_DUMP='${REMOTE_DUMP}' EXPECTED_SHA256='${DUMP_SHA256}' bash -s" <<'EOF'
+          set -euo pipefail
+          umask 077
+
+          DEPLOY_DIR="/opt/sig-v2"
+          cd -P "${DEPLOY_DIR}"
+
+          compose() {
+            docker compose -p sig-v2 \
+              -f docker-compose.yml \
+              -f docker-compose.prod.yml \
+              -f docker-compose.oci.yml \
+              -f docker-compose.staging.yml "$@"
+          }
+
+          cleanup_remote() {
+            docker exec sig-v2-db-1 rm -f /tmp/staging_seed.dump 2>/dev/null || true
+            rm -f -- "${REMOTE_DUMP}" 2>/dev/null || true
+          }
+          trap cleanup_remote EXIT
+
+          ACTUAL_SHA256="$(sha256sum "${REMOTE_DUMP}" | awk '{print $1}')"
+          if [ "${ACTUAL_SHA256}" != "${EXPECTED_SHA256}" ]; then
+            echo "[sync-prod-to-staging] ERRO: SHA-256 do dump em Staging diverge do esperado." >&2
+            exit 1
+          fi
+
+          BACKEND_STOPPED="0"
+          ensure_backend_up() {
+            if [ "${BACKEND_STOPPED}" = "1" ]; then
+              compose up -d --no-deps backend || true
+            fi
+          }
+          trap 'ensure_backend_up; cleanup_remote' EXIT
+
+          echo "==> Parando backend de Staging para evitar locks durante pg_restore..."
+          compose stop backend
+          BACKEND_STOPPED="1"
+
+          echo "==> Copiando dump para o container PostgreSQL de Staging..."
+          docker cp "${REMOTE_DUMP}" sig-v2-db-1:/tmp/staging_seed.dump
+
+          echo "==> Encerrando conexões residuais e executando pg_restore atômico..."
+          docker exec sig-v2-db-1 sh -c \
+            'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid();" >/dev/null && pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-privileges --single-transaction --exit-on-error /tmp/staging_seed.dump'
+
+          echo "==> Limpando cache Redis de Staging..."
+          compose exec -T redis redis-cli FLUSHDB >/dev/null
+
+          echo "==> Subindo backend de Staging (aplica migrations runtime-safe se necessário)..."
+          compose up -d --no-deps backend
+          BACKEND_STOPPED="0"
+
+          echo "==> Aguardando /health do backend de Staging..."
+          for attempt in $(seq 1 30); do
+            if compose exec -T backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
+              break
+            fi
+            if [ "${attempt}" -eq 30 ]; then
+              echo "[sync-prod-to-staging] ERRO: backend de Staging não ficou saudável após restore." >&2
+              compose logs --tail=50 backend >&2 || true
+              exit 1
+            fi
+            sleep 2
+          done
+
+          SCHEDULER_FLAG="$(compose exec -T backend printenv ENABLE_SCHEDULER | tr -d '\r' || true)"
+          if [ "${SCHEDULER_FLAG}" != "false" ]; then
+            echo "[sync-prod-to-staging] ERRO: ENABLE_SCHEDULER em Staging esperado 'false', obtido '${SCHEDULER_FLAG}'." >&2
+            exit 1
+          fi
+
+          echo "==> Executando smoke test em Staging..."
+          bash scripts/oci_smoke_test.sh
+
+          echo "=========================================================="
+          echo " Sincronização Produção -> Staging concluída com sucesso!"
+          echo " SHA-256 do dump: ${ACTUAL_SHA256}"
+          echo "=========================================================="
+          EOF
