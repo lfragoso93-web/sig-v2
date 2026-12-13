@@ -154,8 +154,25 @@ jobs:
           echo "==> Limpando cache Redis de Staging..."
           compose exec -T redis redis-cli FLUSHDB >/dev/null
 
-          echo "==> Subindo backend de Staging (aplica migrations runtime-safe se necessário)..."
-          compose up -d --no-deps backend
+          echo "==> Rotacionando SECRET_KEY em Staging (.env) para invalidar sessões/JWTs pré-restore..."
+          if [ ! -f .env ]; then
+            echo "[sync-prod-db-to-staging] ERRO: .env de Staging não encontrado." >&2
+            exit 1
+          fi
+          NEW_SECRET_KEY="$(openssl rand -hex 32)"
+          ENV_TMP="$(mktemp .env.sync.XXXXXX)"
+          chmod --reference=.env "${ENV_TMP}"
+          awk -v key="${NEW_SECRET_KEY}" '
+            BEGIN { replaced = 0 }
+            /^SECRET_KEY=/ { print "SECRET_KEY=" key; replaced = 1; next }
+            { print }
+            END { if (!replaced) print "SECRET_KEY=" key }
+          ' .env > "${ENV_TMP}"
+          mv -f -- "${ENV_TMP}" .env
+          unset NEW_SECRET_KEY
+
+          echo "==> Recriando backend de Staging (aplica migrations runtime-safe e nova SECRET_KEY)..."
+          compose up -d --no-deps --force-recreate backend
           BACKEND_STOPPED="0"
 
           echo "==> Aguardando /health do backend de Staging..."
