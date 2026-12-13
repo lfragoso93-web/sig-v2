@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: sync-prod-db-to-staging
+  group: oci-staging-mutation
   cancel-in-progress: false
 
 permissions:
