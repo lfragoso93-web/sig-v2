@@ -209,6 +209,7 @@ vi.mock('@/hooks/usePortfolios', () => ({
 
 let currentAnalysisData: PortfolioConsolidatedAnalysisResponse | null = mockAnalysis
 let currentSimulationData: ContributionSimulationResponse | null = null
+let currentSimulationIsError = false
 
 vi.mock('@/hooks/usePortfolioAnalysis', async () => {
   const actual = await vi.importActual<object>('@/hooks/usePortfolioAnalysis')
@@ -237,6 +238,7 @@ vi.mock('@/hooks/usePortfolioAiAnalysis', async () => {
       mutate: mockMutateSimulate,
       data: currentSimulationData,
       isPending: false,
+      isError: currentSimulationIsError,
     }),
     useAskPortfolioAi: () => ({
       mutate: vi.fn(),
@@ -290,7 +292,7 @@ describe('AnalisePage determinismo e inteligência artificial (Issues #360 e #36
     expect(screen.getByText(/Proveniência Canônica dos Dados:/i)).toBeDefined()
   })
 
-  it('allows selecting strategy and triggers simulation with strategy payload (Item 6)', () => {
+  it('only triggers simulation when clicking Simular Aporte button, not on strategy or preset selection (Item 6)', () => {
     currentAnalysisData = mockAnalysis
     currentSimulationData = null
     mockMutateSimulate.mockClear()
@@ -298,9 +300,18 @@ describe('AnalisePage determinismo e inteligência artificial (Issues #360 e #36
 
     const proventosBtn = screen.getByText('Proventos & Renda')
     fireEvent.click(proventosBtn)
+    expect(mockMutateSimulate).not.toHaveBeenCalled()
 
+    const presetBtn = screen.getByRole('button', { name: 'R$ 10.000' })
+    fireEvent.click(presetBtn)
+    expect(mockMutateSimulate).not.toHaveBeenCalled()
+
+    const simulateBtn = screen.getByRole('button', { name: /Simular Aporte/i })
+    fireEvent.click(simulateBtn)
+
+    expect(mockMutateSimulate).toHaveBeenCalledTimes(1)
     expect(mockMutateSimulate).toHaveBeenCalledWith({
-      amount: 5000,
+      amount: 10000,
       strategy: 'proventos',
     })
   })
@@ -328,5 +339,16 @@ describe('AnalisePage determinismo e inteligência artificial (Issues #360 e #36
 
     expect(screen.getByText(/Sua carteira ainda não possui metas de distribuição cadastradas/i)).toBeDefined()
     expect(screen.getByText('Definir Metas')).toBeDefined()
+  })
+
+  it('renders an alert banner when contribution simulation fails', () => {
+    currentAnalysisData = mockAnalysis
+    currentSimulationData = null
+    currentSimulationIsError = true
+    renderWithProviders()
+
+    expect(screen.getByRole('alert')).toBeDefined()
+    expect(screen.getByText(/Não foi possível simular o aporte no momento/i)).toBeDefined()
+    currentSimulationIsError = false
   })
 })

@@ -274,10 +274,19 @@ async def register_user(db: AsyncSession, data: UserCreate) -> TokenResponse:
     )
 
 
-async def get_google_login_url() -> tuple[str, bool]:
+def is_google_oauth_enabled() -> bool:
+    """Retorna True somente quando Google OAuth esta configurado e fora do ambiente Staging."""
+    if (settings.ENVIRONMENT or "").strip().lower() == "staging":
+        return False
+    return bool(settings.GOOGLE_CLIENT_ID)
+
+
+async def get_google_login_url(check_only: bool = False) -> tuple[str, bool]:
     """Gera URL de autorizacao Google OAuth 2.0 protegida por state CSRF."""
-    if not settings.GOOGLE_CLIENT_ID:
+    if not is_google_oauth_enabled():
         return "", False
+    if check_only:
+        return "", True
     state = await create_oauth_state()
     url = get_google_auth_url(state)
     return url, True
@@ -287,6 +296,11 @@ async def handle_google_callback(
     db: AsyncSession, code: str, state: str
 ) -> TokenResponse:
     """Processa retorno do Google, autentica ou cria conta federada."""
+    if (settings.ENVIRONMENT or "").strip().lower() == "staging":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google OAuth desabilitado no ambiente atual.",
+        )
     state_valid = await verify_and_consume_oauth_state(state)
     if not state_valid:
         raise HTTPException(

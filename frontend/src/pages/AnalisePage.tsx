@@ -736,11 +736,7 @@ function PortfolioAiSection({ portfolioId }: { portfolioId: number }) {
                   key={item.id}
                   type="button"
                   onClick={() => {
-                    const newStrat = item.id as ContributionStrategy
-                    setStrategy(newStrat)
-                    if (Number(simAmount) > 0) {
-                      handleSimulate(Number(simAmount), newStrat)
-                    }
+                    setStrategy(item.id as ContributionStrategy)
                   }}
                   className="flex items-center gap-2.5 p-2.5 rounded-lg border text-left transition-all"
                   style={{
@@ -780,7 +776,6 @@ function PortfolioAiSection({ portfolioId }: { portfolioId: number }) {
                 type="button"
                 onClick={() => {
                   setSimAmount(val.toString())
-                  handleSimulate(val)
                 }}
                 className="btn btn-secondary text-[11px] py-1 px-2.5"
               >
@@ -799,6 +794,22 @@ function PortfolioAiSection({ portfolioId }: { portfolioId: number }) {
             Simular Aporte
           </button>
         </div>
+
+        {/* Simulation Error */}
+        {simulateMutation.isError && (
+          <div
+            role="alert"
+            className="rounded-lg p-3 text-xs flex items-center gap-2"
+            style={{
+              background: 'oklch(from var(--color-notification) l c h / 0.1)',
+              border: '1px solid oklch(from var(--color-notification) l c h / 0.25)',
+              color: 'var(--color-notification)',
+            }}
+          >
+            <AlertTriangle size={14} className="shrink-0" />
+            <span>Não foi possível simular o aporte no momento. Tente novamente em instantes.</span>
+          </div>
+        )}
 
         {/* Simulation Results */}
         {simulateMutation.data && (

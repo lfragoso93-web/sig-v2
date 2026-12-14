@@ -312,3 +312,56 @@ async def test_simulate_contribution_empty_portfolio_with_and_without_targets():
     assert len(sim_empty.suggested_allocations) == 0
     assert len(sim_empty.suggested_assets) == 0
     assert "Configure as metas" in sim_empty.overall_impact_summary
+
+
+@pytest.mark.asyncio
+@patch("app.services.portfolio_ai_analysis_service.llm_synthesis_client")
+@patch("app.services.portfolio_ai_analysis_service.get_canonical_portfolio_positions")
+async def test_simulate_contribution_with_configured_llm_serializes_allocated_amount(
+    mock_get_positions,
+    mock_llm_client,
+):
+    mock_get_positions.return_value = MagicMock(groups=[])
+    mock_llm_client.is_configured_for_db = AsyncMock(return_value=True)
+    mock_llm_client.synthesize_text = AsyncMock(
+        return_value=MagicMock(
+            text="Resumo LLM: direcionar R$ 5.000,00 para Ações reduz o desvio frente à meta.",
+            provider="openai",
+            model="gpt-4o-mini",
+        )
+    )
+
+    mock_db = AsyncMock()
+    service = PortfolioAiAnalysisService(mock_db)
+    service.analysis_service.get_portfolio_analysis = AsyncMock(return_value=_make_mock_analysis_dto())
+
+    sim = await service.simulate_contribution(portfolio_id=1, user_id=10, amount=5000.0)
+
+    assert sim.overall_impact_summary.startswith("Resumo LLM:")
+    assert sim.metadata.provider == "openai"
+    assert sim.metadata.is_mock_or_deterministic is False
+    mock_llm_client.synthesize_text.assert_awaited_once()
+    user_prompt = mock_llm_client.synthesize_text.await_args.kwargs["user_prompt"]
+    assert '"suggested_amount_brl": 5000.0' in user_prompt
+
+
+@pytest.mark.asyncio
+@patch("app.services.portfolio_ai_analysis_service.llm_synthesis_client")
+@patch("app.services.portfolio_ai_analysis_service.get_canonical_portfolio_positions")
+async def test_simulate_contribution_falls_back_to_deterministic_when_llm_fails(
+    mock_get_positions,
+    mock_llm_client,
+):
+    mock_get_positions.return_value = MagicMock(groups=[])
+    mock_llm_client.is_configured_for_db = AsyncMock(return_value=True)
+    mock_llm_client.synthesize_text = AsyncMock(side_effect=RuntimeError("LLM timeout"))
+
+    mock_db = AsyncMock()
+    service = PortfolioAiAnalysisService(mock_db)
+    service.analysis_service.get_portfolio_analysis = AsyncMock(return_value=_make_mock_analysis_dto())
+
+    sim = await service.simulate_contribution(portfolio_id=1, user_id=10, amount=5000.0)
+
+    assert sim.portfolio_id == 1
+    assert sim.metadata.is_mock_or_deterministic is True
+    assert "Ações" in sim.overall_impact_summary
