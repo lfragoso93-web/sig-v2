@@ -296,7 +296,7 @@ async def handle_google_callback(
     db: AsyncSession, code: str, state: str
 ) -> TokenResponse:
     """Processa retorno do Google, autentica ou cria conta federada."""
-    if not is_google_oauth_enabled():
+    if (settings.ENVIRONMENT or "").strip().lower() == "staging":
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Google OAuth desabilitado no ambiente atual.",

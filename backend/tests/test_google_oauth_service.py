@@ -24,9 +24,9 @@ async def test_oauth_state_generation_and_consumption():
     assert reused is False
 
 
-def test_get_google_auth_url():
-    settings.GOOGLE_CLIENT_ID = "test-client-id.apps.googleusercontent.com"
-    settings.GOOGLE_REDIRECT_URI = "https://sgi.com/auth/callback"
+def test_get_google_auth_url(monkeypatch):
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "test-client-id.apps.googleusercontent.com")
+    monkeypatch.setattr(settings, "GOOGLE_REDIRECT_URI", "https://sgi.com/auth/callback")
     url = get_google_auth_url("test-state-token")
 
     assert url.startswith("https://accounts.google.com/o/oauth2/v2/auth?")
