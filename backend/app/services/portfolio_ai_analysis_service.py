@@ -9,6 +9,7 @@ from typing import Any, Protocol
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.log_safety import sanitize_log_value
 from app.models.asset import Asset
 from app.models.asset_dividend import AssetDividend
 from app.models.asset_price import AssetPrice
@@ -1589,7 +1590,11 @@ class PortfolioAiAnalysisService:
                     sim_model = llm_sim.model
                     sim_is_det = False
             except Exception as exc:
-                logger.warning("LLM synthesis failed during simulate_contribution for portfolio %s: %s", portfolio_id, exc)
+                logger.warning(
+                    "LLM synthesis failed during simulate_contribution for portfolio %s: %s",
+                    sanitize_log_value(portfolio_id),
+                    sanitize_log_value(exc),
+                )
 
         elapsed = (time.perf_counter() - start_time) * 1000
 
