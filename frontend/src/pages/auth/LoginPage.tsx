@@ -6,7 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useAuth } from '@/contexts/AuthContext'
 import { Eye, EyeOff, ShieldCheck, ArrowLeft } from 'lucide-react'
 import { getApiValidationErrorMessage } from '@/utils/apiError'
-import GoogleLoginButton from '@/components/auth/GoogleLoginButton'
+import GoogleLoginButton, { useGoogleOAuthEnabled } from '@/components/auth/GoogleLoginButton'
 import api from '@/services/api'
 
 const loginEmailSchema = z.string().trim().email('E-mail inválido')
@@ -19,6 +19,7 @@ type FormData = z.infer<typeof loginSchema>
 
 export default function LoginPage() {
   const { login, loginWithTokens } = useAuth()
+  const googleOAuthEnabled = useGoogleOAuthEnabled()
   const [showPass, setShowPass] = useState(false)
   const [apiError, setApiError] = useState('')
 
@@ -179,13 +180,17 @@ export default function LoginPage() {
       </div>
 
       {/* Google OAuth (Issue #97) */}
-      <GoogleLoginButton onError={(msg) => setApiError(msg)} />
+      {googleOAuthEnabled && (
+        <>
+          <GoogleLoginButton onError={(msg) => setApiError(msg)} />
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', margin: '0.125rem 0' }}>
-        <div style={{ flex: 1, height: '1px', background: 'var(--color-divider)' }} />
-        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>ou</span>
-        <div style={{ flex: 1, height: '1px', background: 'var(--color-divider)' }} />
-      </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', margin: '0.125rem 0' }}>
+            <div style={{ flex: 1, height: '1px', background: 'var(--color-divider)' }} />
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>ou</span>
+            <div style={{ flex: 1, height: '1px', background: 'var(--color-divider)' }} />
+          </div>
+        </>
+      )}
 
       {/* E-mail */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>

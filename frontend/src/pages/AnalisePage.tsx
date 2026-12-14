@@ -736,11 +736,7 @@ function PortfolioAiSection({ portfolioId }: { portfolioId: number }) {
                   key={item.id}
                   type="button"
                   onClick={() => {
-                    const newStrat = item.id as ContributionStrategy
-                    setStrategy(newStrat)
-                    if (Number(simAmount) > 0) {
-                      handleSimulate(Number(simAmount), newStrat)
-                    }
+                    setStrategy(item.id as ContributionStrategy)
                   }}
                   className="flex items-center gap-2.5 p-2.5 rounded-lg border text-left transition-all"
                   style={{
@@ -780,7 +776,6 @@ function PortfolioAiSection({ portfolioId }: { portfolioId: number }) {
                 type="button"
                 onClick={() => {
                   setSimAmount(val.toString())
-                  handleSimulate(val)
                 }}
                 className="btn btn-secondary text-[11px] py-1 px-2.5"
               >

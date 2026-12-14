@@ -8,7 +8,7 @@ import api from '@/services/api'
 import { getApiValidationErrorMessage } from '@/utils/apiError'
 import { useAuth } from '@/contexts/AuthContext'
 import { PASSWORD_POLICY_HELP, isStrongPassword } from '@/utils/passwordPolicy'
-import GoogleLoginButton from '@/components/auth/GoogleLoginButton'
+import GoogleLoginButton, { useGoogleOAuthEnabled } from '@/components/auth/GoogleLoginButton'
 import Modal from '@/components/ui/Modal'
 
 const schema = z.object({
@@ -104,6 +104,7 @@ export function EulaContent() {
 
 export default function RegisterPage() {
   const { loginWithTokens } = useAuth()
+  const googleOAuthEnabled = useGoogleOAuthEnabled()
   const [showPass, setShowPass] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
   const [hasScrolledToBottom, setHasScrolledToBottom] = useState(false)
@@ -171,13 +172,17 @@ export default function RegisterPage() {
         </div>
 
         {/* Google OAuth */}
-        <GoogleLoginButton label="Cadastrar com o Google" onError={(msg) => setApiError(msg)} />
+        {googleOAuthEnabled && (
+          <>
+            <GoogleLoginButton label="Cadastrar com o Google" onError={(msg) => setApiError(msg)} />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', margin: '0.125rem 0' }}>
-          <div style={{ flex: 1, height: '1px', background: 'var(--color-divider)' }} />
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>ou</span>
-          <div style={{ flex: 1, height: '1px', background: 'var(--color-divider)' }} />
-        </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', margin: '0.125rem 0' }}>
+              <div style={{ flex: 1, height: '1px', background: 'var(--color-divider)' }} />
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>ou</span>
+              <div style={{ flex: 1, height: '1px', background: 'var(--color-divider)' }} />
+            </div>
+          </>
+        )}
 
         {/* Nome */}
         <div style={fieldGap}>

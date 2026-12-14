@@ -195,9 +195,9 @@ async def logout(request: Request, data: RefreshRequest):
 
 
 @router.get("/google/url", response_model=GoogleOAuthUrlResponse)
-async def get_google_oauth_url():
-    """Retorna URL de autorizacao Google com protecao anti-CSRF."""
-    url, enabled = await auth_service.get_google_login_url()
+async def get_google_oauth_url(check_only: bool = False):
+    """Retorna URL de autorizacao Google com protecao anti-CSRF (ou apenas status quando check_only=true)."""
+    url, enabled = await auth_service.get_google_login_url(check_only=check_only)
     return GoogleOAuthUrlResponse(url=url, enabled=enabled)
 
 

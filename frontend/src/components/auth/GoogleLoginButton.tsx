@@ -1,6 +1,41 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import api from '@/services/api'
 import { Loader2 } from 'lucide-react'
+
+export function isStagingHostname(hostname?: string): boolean {
+  const host = (hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '')).toLowerCase()
+  return host.includes('staging')
+}
+
+export function useGoogleOAuthEnabled(): boolean {
+  const isStaging = isStagingHostname()
+  const [enabled, setEnabled] = useState<boolean>(!isStaging)
+
+  useEffect(() => {
+    if (isStaging) {
+      setEnabled(false)
+      return
+    }
+    let cancelled = false
+    api
+      .get<{ url: string; enabled: boolean }>('/auth/google/url', {
+        params: { check_only: true },
+      })
+      .then(({ data }) => {
+        if (!cancelled) {
+          setEnabled(Boolean(data.enabled))
+        }
+      })
+      .catch(() => {
+        // Keep current visibility if the status probe fails transiently
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isStaging])
+
+  return enabled
+}
 
 interface GoogleLoginButtonProps {
   label?: string
