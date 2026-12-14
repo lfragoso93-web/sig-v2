@@ -800,6 +800,22 @@ function PortfolioAiSection({ portfolioId }: { portfolioId: number }) {
           </button>
         </div>
 
+        {/* Simulation Error */}
+        {simulateMutation.isError && (
+          <div
+            role="alert"
+            className="rounded-lg p-3 text-xs flex items-center gap-2"
+            style={{
+              background: 'oklch(from var(--color-notification) l c h / 0.1)',
+              border: '1px solid oklch(from var(--color-notification) l c h / 0.25)',
+              color: 'var(--color-notification)',
+            }}
+          >
+            <AlertTriangle size={14} className="shrink-0" />
+            <span>Não foi possível simular o aporte no momento. Tente novamente em instantes.</span>
+          </div>
+        )}
+
         {/* Simulation Results */}
         {simulateMutation.data && (
           <div className="flex flex-col gap-4 pt-2">

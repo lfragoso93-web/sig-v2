@@ -209,6 +209,7 @@ vi.mock('@/hooks/usePortfolios', () => ({
 
 let currentAnalysisData: PortfolioConsolidatedAnalysisResponse | null = mockAnalysis
 let currentSimulationData: ContributionSimulationResponse | null = null
+let currentSimulationIsError = false
 
 vi.mock('@/hooks/usePortfolioAnalysis', async () => {
   const actual = await vi.importActual<object>('@/hooks/usePortfolioAnalysis')
@@ -237,6 +238,7 @@ vi.mock('@/hooks/usePortfolioAiAnalysis', async () => {
       mutate: mockMutateSimulate,
       data: currentSimulationData,
       isPending: false,
+      isError: currentSimulationIsError,
     }),
     useAskPortfolioAi: () => ({
       mutate: vi.fn(),
@@ -328,5 +330,16 @@ describe('AnalisePage determinismo e inteligência artificial (Issues #360 e #36
 
     expect(screen.getByText(/Sua carteira ainda não possui metas de distribuição cadastradas/i)).toBeDefined()
     expect(screen.getByText('Definir Metas')).toBeDefined()
+  })
+
+  it('renders an alert banner when contribution simulation fails', () => {
+    currentAnalysisData = mockAnalysis
+    currentSimulationData = null
+    currentSimulationIsError = true
+    renderWithProviders()
+
+    expect(screen.getByRole('alert')).toBeDefined()
+    expect(screen.getByText(/Não foi possível simular o aporte no momento/i)).toBeDefined()
+    currentSimulationIsError = false
   })
 })

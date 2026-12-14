@@ -1547,46 +1547,49 @@ class PortfolioAiAnalysisService:
         sim_is_det = True
 
         if await llm_synthesis_client.is_configured_for_db(self.db):
-            llm_sim = await llm_synthesis_client.synthesize_text(
-                db=self.db,
-                system_prompt=(
-                    "Você é o Assistente de Rebalanceamento do SGI v2. Em Português do Brasil, "
-                    "escreva um resumo executivo curto (máximo 4 linhas) explicando os trade-offs "
-                    "do aporte simulado abaixo usando EXCLUSIVAMENTE os números fornecidos."
-                ),
-                user_prompt=json.dumps(
-                    {
-                        "strategy": strategy,
-                        "contribution_amount_brl": amount,
-                        "current_total_brl": round(current_total, 2),
-                        "projected_total_brl": round(projected_total, 2),
-                        "allocations": [
-                            {
-                                "label": a.label,
-                                "suggested_amount_brl": a.suggested_amount,
-                                "weight_before_pct": a.current_weight_pct,
-                                "weight_after_pct": a.projected_weight_pct,
-                                "target_pct": a.target_weight_pct,
-                            }
-                            for a in allocations[:8]
-                        ],
-                        "suggested_assets": [
-                            {"ticker": s.ticker, "amount_brl": s.suggested_amount}
-                            for s in suggested_assets[:8]
-                        ],
-                    },
-                    ensure_ascii=False,
-                ),
-                max_tokens=260,
-                expect_json=False,
-                context_label=f"sim:{portfolio_id}",
-                cache_ttl_seconds=300,
-            )
-            if llm_sim and llm_sim.text:
-                impact_summary = llm_sim.text
-                sim_provider = llm_sim.provider
-                sim_model = llm_sim.model
-                sim_is_det = False
+            try:
+                llm_sim = await llm_synthesis_client.synthesize_text(
+                    db=self.db,
+                    system_prompt=(
+                        "Você é o Assistente de Rebalanceamento do SGI v2. Em Português do Brasil, "
+                        "escreva um resumo executivo curto (máximo 4 linhas) explicando os trade-offs "
+                        "do aporte simulado abaixo usando EXCLUSIVAMENTE os números fornecidos."
+                    ),
+                    user_prompt=json.dumps(
+                        {
+                            "strategy": strategy,
+                            "contribution_amount_brl": amount,
+                            "current_total_brl": round(current_total, 2),
+                            "projected_total_brl": round(projected_total, 2),
+                            "allocations": [
+                                {
+                                    "label": a.label,
+                                    "suggested_amount_brl": a.allocated_amount,
+                                    "weight_before_pct": a.current_weight_pct,
+                                    "weight_after_pct": a.projected_weight_pct,
+                                    "target_pct": a.target_weight_pct,
+                                }
+                                for a in allocations[:8]
+                            ],
+                            "suggested_assets": [
+                                {"ticker": s.ticker, "amount_brl": s.suggested_amount}
+                                for s in suggested_assets[:8]
+                            ],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    max_tokens=260,
+                    expect_json=False,
+                    context_label=f"sim:{portfolio_id}",
+                    cache_ttl_seconds=300,
+                )
+                if llm_sim and llm_sim.text:
+                    impact_summary = llm_sim.text
+                    sim_provider = llm_sim.provider
+                    sim_model = llm_sim.model
+                    sim_is_det = False
+            except Exception as exc:
+                logger.warning("LLM synthesis failed during simulate_contribution for portfolio %s: %s", portfolio_id, exc)
 
         elapsed = (time.perf_counter() - start_time) * 1000
 
