@@ -51,6 +51,7 @@ _TAX_RATES: dict[str, Decimal] = {
 }
 _EXEMPT_FIXED_INCOME_TOKENS = ("LCI", "LCA", "CRI", "CRA", "LIG", "LCD")
 _WITHHOLDING_CLASSES = frozenset({"RENDA_FIXA", "TESOURO_DIRETO"})
+_DAY_TRADE_CLASSES = frozenset({"ACAO", "BDR", "ETF_NACIONAL"})
 
 
 def _is_exempt_fixed_income_position(pos: dict[str, Any]) -> bool:
@@ -106,7 +107,7 @@ async def _load_current_month_sales_by_class(
     db: AsyncSession,
     portfolio_id: int,
     today: date,
-) -> tuple[dict[str, Decimal], set[str]]:
+) -> tuple[dict[str, Decimal], set[tuple[str, str]]]:
     """Soma vendas comuns (excluindo day trade) no mes e retorna acoes compradas hoje."""
     month_start = today.replace(day=1)
     stmt = (
@@ -126,14 +127,14 @@ async def _load_current_month_sales_by_class(
     )
     rows = (await db.execute(stmt)).all()
 
-    # Mapeia compras do mesmo dia para descontar day trade em ACAO
-    acao_buys_by_day: dict[tuple[str, date], Decimal] = defaultdict(lambda: Decimal(0))
+    # Mapeia compras do mesmo dia para descontar/identificar day trade (ACAO/BDR/ETF_NACIONAL)
+    dt_buys_by_day: dict[tuple[str, str, date], Decimal] = defaultdict(
+        lambda: Decimal(0)
+    )
     for row in rows:
-        if (
-            row.operation == OperationType.buy
-            and normalize_type(row.asset_type) == "ACAO"
-        ):
-            acao_buys_by_day[(str(row.ticker).upper(), row.date)] += Decimal(
+        cls = normalize_type(row.asset_type)
+        if row.operation == OperationType.buy and cls in _DAY_TRADE_CLASSES:
+            dt_buys_by_day[(cls, str(row.ticker).upper(), row.date)] += Decimal(
                 str(row.quantity or 0)
             )
 
@@ -143,11 +144,11 @@ async def _load_current_month_sales_by_class(
             continue
         cls = normalize_type(row.asset_type)
         qty = Decimal(str(row.quantity or 0))
-        if cls == "ACAO":
-            key = (str(row.ticker).upper(), row.date)
-            matched_dt = min(qty, acao_buys_by_day.get(key, Decimal(0)))
+        if cls in _DAY_TRADE_CLASSES:
+            key = (cls, str(row.ticker).upper(), row.date)
+            matched_dt = min(qty, dt_buys_by_day.get(key, Decimal(0)))
             if matched_dt > 0:
-                acao_buys_by_day[key] -= matched_dt
+                dt_buys_by_day[key] -= matched_dt
                 qty -= matched_dt
         if qty <= 0:
             continue
@@ -158,12 +159,12 @@ async def _load_current_month_sales_by_class(
         if gross > 0:
             totals[cls] += gross
 
-    today_acao_buys = {
-        ticker
-        for (ticker, dt), remaining_qty in acao_buys_by_day.items()
+    today_dt_buys = {
+        (cls, ticker)
+        for (cls, ticker, dt), remaining_qty in dt_buys_by_day.items()
         if dt == today and remaining_qty > 0
     }
-    return totals, today_acao_buys
+    return totals, today_dt_buys
 
 
 def _compute_drift_pct(
@@ -265,8 +266,8 @@ async def simulate_tax_aware_rebalance(
         else {}
     )
 
-    # 3. Margem mensal restante de isencao (Acoes 20k, Cripto 35k) e compras de ACAO hoje
-    month_sales, today_acao_buys = await _load_current_month_sales_by_class(
+    # 3. Margem mensal restante de isencao (Acoes 20k, Cripto 35k) e compras day-trade hoje
+    month_sales, today_dt_buys = await _load_current_month_sales_by_class(
         db, portfolio.id, today
     )
     acao_used = month_sales.get("ACAO", Decimal(0))
@@ -379,8 +380,8 @@ async def simulate_tax_aware_rebalance(
                     else:
                         # Caso B: Lucro latente -> verifica franquia mensal e compensacao
                         is_same_day_acao = (
-                            cls == "ACAO"
-                            and str(pos["ticker"]).upper() in today_acao_buys
+                            cls in _DAY_TRADE_CLASSES
+                            and (cls, str(pos["ticker"]).upper()) in today_dt_buys
                         )
                         effective_rate = (
                             Decimal("0.20") if is_same_day_acao else tax_rate
