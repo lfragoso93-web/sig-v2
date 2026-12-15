@@ -86,7 +86,7 @@ export default function TaxRebalanceSimulator({ portfolioId }: Props) {
 
   const simulation = useMutation<TaxRebalanceResponse, unknown, void>({
     mutationFn: async () => {
-      const parsed = Number(contributionInput.replace(/\./g, '').replace(',', '.'))
+      const parsed = Number(contributionInput)
       const contribution_amount = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
       const res = await api.post<TaxRebalanceResponse>(
         `/portfolios/${portfolioId}/rebalance/simulate`,

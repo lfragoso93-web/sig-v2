@@ -18,13 +18,13 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access_context import PortfolioAccessContext
 from app.core.asset_types import asset_type_label
 from app.core.clock import SYSTEM_CLOCK, Clock
-from app.models.transaction import Transaction
+from app.models.transaction import OperationType, Transaction
 from app.repositories.portfolio_access_repository import get_accessible_portfolio
 from app.services.class_target_service import get_targets_map
 from app.services.portfolio_positions_access_service import (
@@ -71,7 +71,7 @@ async def _load_current_month_sales_by_class(
             Transaction.currency,
         )
         .where(Transaction.portfolio_id == portfolio_id)
-        .where(func.lower(Transaction.operation) == "sell")
+        .where(Transaction.operation == OperationType.sell)
         .where(Transaction.date >= month_start)
         .where(Transaction.date <= today)
     )
@@ -131,18 +131,18 @@ async def simulate_tax_aware_rebalance(
     )
     groups = await get_authorized_canonical_positions(db, positions_access)
 
-    # 1. Mapeia valor atual e posicoes individuais por classe
+    # 1. Mapeia valor atual e posicoes individuais por classe (contrato dict)
     values_by_class: dict[str, Decimal] = defaultdict(lambda: Decimal(0))
-    positions_by_class: dict[str, list[Any]] = defaultdict(list)
+    positions_by_class: dict[str, list[dict[str, Any]]] = defaultdict(list)
     unpriced_tickers: list[str] = []
 
     for group in groups:
-        for pos in group.positions:
-            cls = normalize_type(pos.asset_type)
-            if pos.current_value is None:
-                unpriced_tickers.append(pos.ticker)
+        for pos in group.get("positions", []):
+            cls = normalize_type(pos["asset_type"])
+            if pos.get("current_value") is None:
+                unpriced_tickers.append(str(pos["ticker"]))
                 continue
-            val = Decimal(str(pos.current_value))
+            val = Decimal(str(pos["current_value"]))
             if val <= 0:
                 continue
             values_by_class[cls] += val
@@ -218,9 +218,9 @@ async def simulate_tax_aware_rebalance(
                 continue
 
             # Ordena posicoes da classe: prejuizo primeiro, depois menor margem de lucro
-            def _pos_sort_key(p: Any) -> tuple[int, float]:
-                val = float(p.current_value or 0.0)
-                inv = float(p.invested_value or 0.0)
+            def _pos_sort_key(p: dict[str, Any]) -> tuple[int, float]:
+                val = float(p.get("current_value") or 0.0)
+                inv = float(p.get("invested_value") or 0.0)
                 gain_ratio = ((val - inv) / val) if val > 0 else 0.0
                 return (0 if gain_ratio <= 0 else 1, gain_ratio)
 
@@ -231,8 +231,8 @@ async def simulate_tax_aware_rebalance(
             for pos in cls_positions:
                 if remaining_excess <= Decimal("1.00"):
                     break
-                pos_val = Decimal(str(pos.current_value or 0))
-                pos_inv = Decimal(str(pos.invested_value or 0))
+                pos_val = Decimal(str(pos.get("current_value") or 0))
+                pos_inv = Decimal(str(pos.get("invested_value") or 0))
                 if pos_val <= 0:
                     continue
                 gain_total = pos_val - pos_inv
@@ -312,7 +312,7 @@ async def simulate_tax_aware_rebalance(
                 if sell_amt < Decimal("1.00"):
                     continue
 
-                unit_price = Decimal(str(pos.current_price_brl or 0))
+                unit_price = Decimal(str(pos.get("current_price_brl") or 0))
                 est_qty = (
                     round(float(sell_amt / unit_price), 4) if unit_price > 0 else None
                 )
@@ -325,7 +325,7 @@ async def simulate_tax_aware_rebalance(
                         "action": "SELL",
                         "asset_type": cls,
                         "label": asset_type_label(cls),
-                        "ticker": pos.ticker,
+                        "ticker": str(pos["ticker"]),
                         "suggested_amount": _round_money(sell_amt),
                         "estimated_quantity": est_qty,
                         "estimated_gain": _round_money(est_gain),
@@ -334,6 +334,34 @@ async def simulate_tax_aware_rebalance(
                         "reason": reason,
                     }
                 )
+
+        # Reconciliacao final da franquia mensal: se o total vendido no mes em ACAO (>20k)
+        # ou CRIPTO (>35k) ultrapassar o teto, TODAS as vendas com lucro da classe perdem isencao.
+        for cls_check, used_m, sugg_m, limit_m in (
+            ("ACAO", acao_used, acao_sales_suggested, _ACAO_MONTHLY_EXEMPTION),
+            ("CRIPTO", cripto_used, cripto_sales_suggested, _CRIPTO_MONTHLY_EXEMPTION),
+        ):
+            if used_m + sugg_m > limit_m:
+                rate = _TAX_RATES.get(cls_check, Decimal("0.15"))
+                for act in actions:
+                    if (
+                        act["action"] == "SELL"
+                        and act["asset_type"] == cls_check
+                        and act["estimated_gain"] > 0
+                        and act["tax_status"] in {"ISENTO_ATE_20K", "ISENTO_ATE_35K"}
+                    ):
+                        recomputed_tax = Decimal(str(act["estimated_gain"])) * rate
+                        act["estimated_tax"] = _round_money(recomputed_tax)
+                        act["tax_status"] = "TRIBUTAVEL_15"
+                        act["reason"] = (
+                            "Total mensal de vendas ultrapassou o teto de isenção: "
+                            "lucro tributado a 15%."
+                        )
+                        tax_by_class[cls_check] += recomputed_tax
+                        total_estimated_tax += recomputed_tax
+                        estimated_tax_saved = max(
+                            Decimal(0), estimated_tax_saved - recomputed_tax
+                        )
 
     total_sell = sum(sell_by_class.values(), Decimal(0))
     available_cash = contribution + total_sell

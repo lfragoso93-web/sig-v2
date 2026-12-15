@@ -23,14 +23,14 @@ def _make_position(
     current_value: float,
     invested_value: float,
     current_price_brl: float = 10.0,
-) -> SimpleNamespace:
-    return SimpleNamespace(
-        ticker=ticker,
-        asset_type=asset_type,
-        current_value=current_value,
-        invested_value=invested_value,
-        current_price_brl=current_price_brl,
-    )
+) -> dict:
+    return {
+        "ticker": ticker,
+        "asset_type": asset_type,
+        "current_value": current_value,
+        "invested_value": invested_value,
+        "current_price_brl": current_price_brl,
+    }
 
 
 @pytest.mark.asyncio
@@ -50,8 +50,8 @@ async def test_tax_aware_rebalance_respects_20k_acao_exemption_and_avoids_fii_ta
     # - FII:  R$ 30.000 (lucro R$ 5.000)  -> alvo 20% (excesso R$ 10.000, tributavel 20%)
     # - RENDA_FIXA: R$ 10.000             -> alvo 50% (deficit R$ 40.000)
     groups = [
-        SimpleNamespace(
-            positions=[
+        {
+            "positions": [
                 _make_position(
                     ticker="PETR4",
                     asset_type="ACAO",
@@ -60,9 +60,9 @@ async def test_tax_aware_rebalance_respects_20k_acao_exemption_and_avoids_fii_ta
                     current_price_brl=30.0,
                 )
             ]
-        ),
-        SimpleNamespace(
-            positions=[
+        },
+        {
+            "positions": [
                 _make_position(
                     ticker="HGLG11",
                     asset_type="FII",
@@ -71,9 +71,9 @@ async def test_tax_aware_rebalance_respects_20k_acao_exemption_and_avoids_fii_ta
                     current_price_brl=150.0,
                 )
             ]
-        ),
-        SimpleNamespace(
-            positions=[
+        },
+        {
+            "positions": [
                 _make_position(
                     ticker="CDB-120",
                     asset_type="RENDA_FIXA",
@@ -82,7 +82,7 @@ async def test_tax_aware_rebalance_respects_20k_acao_exemption_and_avoids_fii_ta
                     current_price_brl=1.0,
                 )
             ]
-        ),
+        },
     ]
     monkeypatch.setattr(
         "app.services.tax_rebalance_service.get_authorized_canonical_positions",
@@ -161,8 +161,8 @@ async def test_tax_aware_rebalance_prioritizes_loss_position_with_zero_tax(
     )
     # FII com prejuizo latente pode ser vendido mesmo com respect_tax_exemptions=True (IR = 0)
     groups = [
-        SimpleNamespace(
-            positions=[
+        {
+            "positions": [
                 _make_position(
                     ticker="XPLG11",
                     asset_type="FII",
@@ -171,9 +171,9 @@ async def test_tax_aware_rebalance_prioritizes_loss_position_with_zero_tax(
                     current_price_brl=100.0,
                 )
             ]
-        ),
-        SimpleNamespace(
-            positions=[
+        },
+        {
+            "positions": [
                 _make_position(
                     ticker="TESOURO",
                     asset_type="TESOURO_DIRETO",
@@ -182,7 +182,7 @@ async def test_tax_aware_rebalance_prioritizes_loss_position_with_zero_tax(
                     current_price_brl=100.0,
                 )
             ]
-        ),
+        },
     ]
     monkeypatch.setattr(
         "app.services.tax_rebalance_service.get_authorized_canonical_positions",
