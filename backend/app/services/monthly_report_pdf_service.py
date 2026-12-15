@@ -166,7 +166,9 @@ async def build_monthly_report_data(
             "delta_pct": delta_pct,
             "net_external_flow": _round_money(net_flow),
             "twr_month_pct": twr_pct,
-            "has_partial_prices": bool(closing_snap.has_partial_prices),
+            "has_partial_prices": any(
+                bool(getattr(s, "has_partial_prices", False)) for s in month_snaps
+            ),
         }
     else:
         patrimony = {
@@ -575,7 +577,7 @@ def render_monthly_report_pdf(data: dict[str, Any]) -> bytes:
     elements.append(Spacer(1, 0.2 * cm))
     if divs["items"]:
         div_rows = [["Pagamento", "Ativo", "Tipo", "Qtd", "Valor/Cota", "Líquido"]]
-        for ev in divs["items"][:30]:
+        for ev in divs["items"]:
             div_rows.append(
                 [
                     _fmt_date(ev["payment_date"]),
@@ -589,6 +591,7 @@ def render_monthly_report_pdf(data: dict[str, Any]) -> bytes:
         div_table = Table(
             div_rows,
             colWidths=[2.6 * cm, 2.8 * cm, 3.2 * cm, 2.8 * cm, 3.3 * cm, 3.3 * cm],
+            repeatRows=1,
         )
         div_table.setStyle(
             TableStyle(
