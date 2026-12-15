@@ -13,10 +13,11 @@ describe('market lookup error contracts', () => {
   ])('returns an explicit error from %s', (path, message) => {
     const source = read(path)
 
-    expect(source).toContain('const [error,')
-    expect(source).toContain(`setError('${message}')`)
+    expect(source).toContain('useQuery')
+    expect(source).toContain('query.error')
+    expect(source).toContain(`'${message}'`)
     expect(source).toContain('return {')
-    expect(source).toContain('error }')
+    expect(source).toContain('error:')
   })
 
   it('renders one provider-neutral lookup error in the transaction modal', () => {

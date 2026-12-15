@@ -17,15 +17,72 @@ const SIZE: Record<string, string> = {
   xl: '896px',
 }
 
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'textarea:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ')
+
 export default function Modal({ open, onClose, title, children, size = 'md' }: Props) {
   const ref = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
 
   useEffect(() => {
     if (!open) return
-    function handle(e: KeyboardEvent) { if (e.key === 'Escape') onClose() }
+
+    const previousFocus = document.activeElement as HTMLElement | null
+    const panel = ref.current
+    if (panel) {
+      const focusables = panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+      if (focusables.length > 0) {
+        focusables[0].focus()
+      } else {
+        panel.focus()
+      }
+    }
+
+    function handle(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        onCloseRef.current()
+        return
+      }
+      if (e.key === 'Tab' && ref.current) {
+        const focusables = Array.from(
+          ref.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+        )
+        if (focusables.length === 0) {
+          e.preventDefault()
+          return
+        }
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey) {
+          if (document.activeElement === first || !ref.current.contains(document.activeElement)) {
+            e.preventDefault()
+            last.focus()
+          }
+        } else if (document.activeElement === last || !ref.current.contains(document.activeElement)) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+    }
+
     document.addEventListener('keydown', handle)
-    return () => document.removeEventListener('keydown', handle)
-  }, [open, onClose])
+    return () => {
+      document.removeEventListener('keydown', handle)
+      if (previousFocus && typeof previousFocus.focus === 'function') {
+        previousFocus.focus()
+      }
+    }
+  }, [open])
 
   if (!open) return null
 
@@ -60,6 +117,7 @@ export default function Modal({ open, onClose, title, children, size = 'md' }: P
       {/* Panel */}
       <div
         ref={ref}
+        tabIndex={-1}
         className="glass-floating"
         style={{
           position: 'relative',

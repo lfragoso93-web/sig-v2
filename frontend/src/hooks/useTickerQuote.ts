@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
+import { useDebouncedValue } from './useDebouncedValue'
 
 export interface TickerQuote {
   ticker:      string
@@ -16,7 +17,7 @@ interface HttpErrorLike {
 }
 
 /**
- * Hook com debounce de 600 ms.
+ * Hook com debounce de 600 ms e cache via TanStack Query.
  * Consulta /assets/quote/{ticker}?date=YYYY-MM-DD quando a data nao for hoje.
  */
 export function useTickerQuote(
@@ -25,46 +26,42 @@ export function useTickerQuote(
   date?: string,
   assetType?: string,
 ) {
-  const [quote,   setQuote]   = useState<TickerQuote | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error,   setError]   = useState<string | null>(null)
+  const normalized = ticker.trim().toUpperCase()
+  const debouncedTicker = useDebouncedValue(normalized, 600)
+  const isReady = Boolean(enabled && debouncedTicker.length >= 2)
 
-  useEffect(() => {
-    const t = ticker.trim().toUpperCase()
-    if (!enabled || t.length < 2) {
-      setQuote(null)
-      setError(null)
-      return
-    }
+  const today = new Date().toISOString().split('T')[0]
+  const useDate = date && date !== today ? date : undefined
 
-    setLoading(true)
-    setError(null)
-
-    const timer = setTimeout(async () => {
+  const query = useQuery<{ quote: TickerQuote | null; errorMessage: string | null }>({
+    queryKey: ['ticker-quote', debouncedTicker, useDate ?? 'latest', assetType ?? 'any'],
+    enabled: isReady,
+    retry: false,
+    staleTime: 2 * 60 * 1000,
+    queryFn: async ({ signal }) => {
       try {
-        const today   = new Date().toISOString().split('T')[0]
-        const useDate = date && date !== today ? date : undefined
-        const qs      = new URLSearchParams()
+        const qs = new URLSearchParams()
         if (useDate) qs.set('date', useDate)
         if (assetType) qs.set('asset_type', assetType)
-        const query   = qs.toString()
-        const res     = await api.get<TickerQuote>(`/assets/quote/${t}${query ? `?${query}` : ''}`)
-        setQuote(res.data)
+        const queryStr = qs.toString()
+        const res = await api.get<TickerQuote>(
+          `/assets/quote/${debouncedTicker}${queryStr ? `?${queryStr}` : ''}`,
+          { signal }
+        )
+        return { quote: res.data, errorMessage: null }
       } catch (error: unknown) {
-        setQuote(null)
         const status = (error as HttpErrorLike)?.response?.status
         if (status === 404) {
-          setError('Ativo não encontrado no catálogo.')
-        } else {
-          setError('Não foi possível consultar a cotação. Tente novamente.')
+          return { quote: null, errorMessage: 'Ativo não encontrado no catálogo.' }
         }
-      } finally {
-        setLoading(false)
+        return { quote: null, errorMessage: 'Não foi possível consultar a cotação. Tente novamente.' }
       }
-    }, 600)
+    },
+  })
 
-    return () => clearTimeout(timer)
-  }, [ticker, enabled, date, assetType])
-
-  return { quote, loading, error }
+  return {
+    quote: isReady ? (query.data?.quote ?? null) : null,
+    loading: isReady && (query.isLoading || query.isFetching),
+    error: isReady ? (query.data?.errorMessage ?? null) : null,
+  }
 }

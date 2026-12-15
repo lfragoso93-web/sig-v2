@@ -1,14 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
+from app.core.database import get_read_db
 from app.services.fx_rate_reader import load_latest_usd_brl_rate
 
 router = APIRouter(tags=["fx"])
 
 
 @router.get("/usd-brl")
-async def usd_brl_rate(db: AsyncSession = Depends(get_db)):
+async def usd_brl_rate(db: AsyncSession = Depends(get_read_db)):
     """Retorna a última cotação USD/BRL persistida no banco."""
 
     persisted = await load_latest_usd_brl_rate(db)

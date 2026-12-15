@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
+import { useDebouncedValue } from './useDebouncedValue'
 
 interface TreasuryPriceResponse {
   slug:       string
@@ -13,42 +14,33 @@ interface TreasuryPriceResponse {
  * Busca o PU de um titulo do Tesouro Direto para uma data especifica.
  * Chama GET /assets/tesouro/price?slug={slug}&date={date}.
  * So dispara quando slug e date estao preenchidos.
- * Debounce de 400ms.
+ * Debounce de 400ms com cache e cancelamento via TanStack Query.
  */
 export function useTreasuryPrice(slug: string, date: string, enabled = true) {
-  const [price,   setPrice]   = useState<number | null>(null)
-  const [rate,    setRate]    = useState<number | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error,   setError]   = useState<string | null>(null)
+  const debouncedSlug = useDebouncedValue(slug, 400)
+  const debouncedDate = useDebouncedValue(date, 400)
+  const isReady = Boolean(enabled && debouncedSlug && debouncedDate)
 
-  useEffect(() => {
-    if (!enabled || !slug || !date) {
-      setPrice(null)
-      setRate(null)
-      setError(null)
-      return
-    }
+  const query = useQuery<TreasuryPriceResponse>({
+    queryKey: ['treasury-price', debouncedSlug, debouncedDate],
+    enabled: isReady,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async ({ signal }) => {
+      const res = await api.get<TreasuryPriceResponse>(
+        `/assets/tesouro/price?slug=${encodeURIComponent(debouncedSlug)}&date=${debouncedDate}`,
+        { signal }
+      )
+      return res.data
+    },
+  })
 
-    setLoading(true)
-    setError(null)
-    const timer = setTimeout(async () => {
-      try {
-        const res = await api.get<TreasuryPriceResponse>(
-          `/assets/tesouro/price?slug=${encodeURIComponent(slug)}&date=${date}`
-        )
-        setPrice(res.data.price)
-        setRate(res.data.rate)
-      } catch {
-        setPrice(null)
-        setRate(null)
-        setError('Não foi possível consultar o preço do título. Informe-o manualmente.')
-      } finally {
-        setLoading(false)
-      }
-    }, 400)
-
-    return () => clearTimeout(timer)
-  }, [slug, date, enabled])
-
-  return { price, rate, loading, error }
+  return {
+    price: isReady ? (query.data?.price ?? null) : null,
+    rate: isReady ? (query.data?.rate ?? null) : null,
+    loading: isReady && (query.isLoading || query.isFetching),
+    error: isReady && query.error
+      ? 'Não foi possível consultar o preço do título. Informe-o manualmente.'
+      : null,
+  }
 }

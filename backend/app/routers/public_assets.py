@@ -16,7 +16,7 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cache import cache_get, cache_set
-from app.core.database import get_db
+from app.core.database import get_read_db
 from app.core.limiter import limiter
 from app.models.asset import Asset
 from app.models.asset_dividend import AssetDividend
@@ -48,7 +48,7 @@ async def public_search_assets(
     q: str = Query("", max_length=60),
     asset_type: str | None = Query(None, max_length=30),
     limit: int = Query(15, ge=1, le=30),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
 ) -> list[dict[str, Any]]:
     """Busca pública de ativos no catálogo canônico (sem IA)."""
     q_clean = q.strip()
@@ -102,7 +102,7 @@ async def public_search_assets(
 async def public_asset_overview(
     request: Request,
     ticker: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
 ) -> dict[str, Any]:
     """Visão pública básica de um ativo (preço, gráfico, fundamentos, proventos e eventos; sem IA)."""
     normalized = ticker.strip().upper()

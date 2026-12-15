@@ -488,8 +488,27 @@ export default function AddTransactionModal({ onClose }: Props) {
     setCurrency(selectedContract.currency)
   }, [selectedContract])
 
+  const prevDate = useRef(date)
   useEffect(() => {
-    if (isEditMode || !quote) { setPriceFromBrapi(false); return }
+    if (isEditMode) return
+    const dateChanged = prevDate.current !== date
+    prevDate.current = date
+
+    if (dateChanged && tab.brapiEnabled && ticker.length >= 2) {
+      setPriceEdited(false)
+      if (quote && quote.price !== null) {
+        setPrice(formatRightToLeftDecimal(quote.price.toFixed(2)))
+        setPriceFromBrapi(true)
+      } else {
+        setPrice('0,00')
+        setPriceFromBrapi(false)
+      }
+      if (quote?.name && !assetName) setAssetName(quote.name)
+      if (quote?.currency) setCurrency(quote.currency.toUpperCase())
+      return
+    }
+
+    if (!quote) { setPriceFromBrapi(false); return }
     const isPriceDefault = !price || price === '0,00' || price === '0.00' || price === '0'
     if (quote.price !== null && (isPriceDefault || !priceEdited)) {
       setPrice(formatRightToLeftDecimal(quote.price.toFixed(2)))
@@ -497,16 +516,7 @@ export default function AddTransactionModal({ onClose }: Props) {
     }
     if (quote.name && !assetName) setAssetName(quote.name)
     if (quote.currency) setCurrency(quote.currency.toUpperCase())
-  }, [quote])
-
-  const prevDate = useRef(date)
-  useEffect(() => {
-    if (isEditMode) return
-    if (prevDate.current !== date && tab.brapiEnabled && ticker.length >= 2) {
-      setPrice('0,00'); setPriceFromBrapi(false); setPriceEdited(false)
-    }
-    prevDate.current = date
-  }, [date])
+  }, [quote, date])
 
   useEffect(() => {
     if (tdPrice !== null && tdPrice !== undefined && isTesouro && !priceEdited) {

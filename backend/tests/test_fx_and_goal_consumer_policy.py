@@ -33,7 +33,7 @@ def test_fx_runtime_is_db_first_without_legacy_provider_module() -> None:
     reader_source = _FX_READER.read_text(encoding="utf-8")
 
     assert "load_latest_usd_brl_rate" in router_source
-    assert "Depends(get_db)" in router_source
+    assert "Depends(get_read_db)" in router_source
     assert "persisted_fx_rates" in router_source
     assert "FALLBACK_RATE" not in router_source
     assert "httpx" not in router_source
