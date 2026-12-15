@@ -560,6 +560,7 @@ async def reset_password(
         )
         await db.commit()
     except Exception as exc:
+        await db.rollback()
         logger.warning(
             "Falha ao avancar cutoff pos-commit de sessoes no reset id=%s: %s",
             user_id_int,

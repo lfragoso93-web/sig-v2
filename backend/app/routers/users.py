@@ -95,6 +95,7 @@ async def change_my_password(
         )
         await db.commit()
     except Exception as exc:
+        await db.rollback()
         logger.warning(
             "Falha ao avancar cutoff pos-commit de sessoes (user_id=%s): %s",
             user_id,
