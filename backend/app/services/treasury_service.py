@@ -9,10 +9,11 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.access_context import PortfolioAccessContext
+from app.core.access_context import PortfolioAccessContext, PortfolioAccessDenied
 from app.models.transaction import OperationType, Transaction
 from app.repositories.portfolio_access_repository import get_accessible_portfolio
 from app.services.persisted_current_price_query_service import (
@@ -66,7 +67,10 @@ async def list_treasury(
         portfolio_id=portfolio_id,
         permissions=frozenset({READ_TREASURY_POSITIONS}),
     )
-    return await list_treasury_for_access(db, access, only_active=only_active)
+    try:
+        return await list_treasury_for_access(db, access, only_active=only_active)
+    except PortfolioAccessDenied as exc:
+        raise HTTPException(status_code=403, detail="Acesso negado ao portfolio.") from exc
 
 
 async def get_treasury_by_portfolio(
