@@ -78,6 +78,7 @@ export function invalidatePortfolioKeys(qc: ReturnType<typeof useQueryClient>, p
   qc.invalidateQueries({ queryKey: ['transactions',         portfolioId] })
   qc.invalidateQueries({ queryKey: ['transaction-classes',  portfolioId] })
   qc.invalidateQueries({ queryKey: ['fixed-income-contracts', portfolioId] })
+  qc.invalidateQueries({ queryKey: ['treasury',             portfolioId] })
   qc.invalidateQueries({ queryKey: ['portfolio-summary',    portfolioId] })
   qc.invalidateQueries({ queryKey: ['positions',            portfolioId] })
   qc.invalidateQueries({ queryKey: ['asset-distribution',   portfolioId] })

@@ -45,4 +45,31 @@ describe('Modal accessibility (focus trap and focus restore)', () => {
     expect(document.activeElement).toBe(trigger)
     trigger.remove()
   })
+
+  it('preserves input focus when parent re-renders with a new inline onClose callback', () => {
+    const firstClose = vi.fn()
+    const secondClose = vi.fn()
+
+    const { rerender } = render(
+      <Modal open={true} onClose={firstClose} title="Nova carteira">
+        <input aria-label="Nome" defaultValue="" />
+      </Modal>
+    )
+
+    const input = screen.getByLabelText('Nome')
+    input.focus()
+    expect(document.activeElement).toBe(input)
+
+    rerender(
+      <Modal open={true} onClose={secondClose} title="Nova carteira">
+        <input aria-label="Nome" defaultValue="A" />
+      </Modal>
+    )
+
+    expect(document.activeElement).toBe(input)
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(firstClose).not.toHaveBeenCalled()
+    expect(secondClose).toHaveBeenCalledTimes(1)
+  })
 })

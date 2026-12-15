@@ -124,6 +124,7 @@ export default function ImportCSVModal({ portfolioId, onClose, onSuccess }: Prop
       'rentabilidade-ativos',
       'rentabilidade-classes',
       'goals',
+      'treasury',
     ]
     keys.forEach(key => queryClient.invalidateQueries({ queryKey: [key, portfolioId] }))
   }

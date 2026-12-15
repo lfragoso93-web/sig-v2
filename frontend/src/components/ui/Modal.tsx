@@ -28,6 +28,11 @@ const FOCUSABLE_SELECTOR = [
 
 export default function Modal({ open, onClose, title, children, size = 'md' }: Props) {
   const ref = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
 
   useEffect(() => {
     if (!open) return
@@ -45,7 +50,7 @@ export default function Modal({ open, onClose, title, children, size = 'md' }: P
 
     function handle(e: KeyboardEvent) {
       if (e.key === 'Escape') {
-        onClose()
+        onCloseRef.current()
         return
       }
       if (e.key === 'Tab' && ref.current) {
@@ -77,7 +82,7 @@ export default function Modal({ open, onClose, title, children, size = 'md' }: P
         previousFocus.focus()
       }
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open) return null
 
