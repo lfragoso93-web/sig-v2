@@ -15,7 +15,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from dateutil.relativedelta import relativedelta
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access_context import PortfolioAccessContext
@@ -25,6 +25,7 @@ from app.models.asset_dividend import AssetDividend
 from app.models.dividend_enums import DividendStatus, DividendType
 from app.repositories.portfolio_access_repository import get_accessible_portfolio
 from app.services.canonical_dividend_entitlement import (
+    CASH_EVENT_TYPES,
     JCP_NET_FACTOR,
     EntitlementReason,
 )
@@ -35,15 +36,6 @@ from app.services.canonical_dividend_entitlement_reader import (
 from app.services.historical_position_projection_reader import load_open_positions_as_of
 
 _MONEY_STEP = Decimal("0.01")
-_CASH_DIVIDEND_TYPES = frozenset(
-    {
-        DividendType.DIVIDENDO.value,
-        DividendType.JCP.value,
-        DividendType.RENDIMENTO.value,
-        DividendType.AMORTIZACAO.value,
-        DividendType.OUTROS.value,
-    }
-)
 _BRL_ELIGIBLE_TYPES = frozenset(
     {"ACAO", "FII", "ETF_NACIONAL", "BDR", "FIAGRO", "FI_INFRA"}
 )
@@ -111,10 +103,7 @@ async def get_calendar_and_forecast(
             continue
 
         payment_date = item.event.payment_date
-        is_upcoming = (
-            (payment_date is not None and payment_date > today)
-            or (payment_date is None and item.event.ex_date >= today)
-        )
+        is_upcoming = payment_date is None or payment_date > today
         if not is_upcoming:
             continue
 
@@ -139,11 +128,11 @@ async def get_calendar_and_forecast(
         )
         confirmed_by_ticker[ticker_up] += net_amount
 
-        ref_dt = payment_date or item.event.ex_date
-        ym = (ref_dt.year, ref_dt.month)
-        confirmed_by_ym[ym] += net_amount
-        confirmed_count_by_ym[ym] += 1
-        confirmed_tickers_by_ym[ym].add(ticker_up)
+        if payment_date is not None:
+            ym = (payment_date.year, payment_date.month)
+            confirmed_by_ym[ym] += net_amount
+            confirmed_count_by_ym[ym] += 1
+            confirmed_tickers_by_ym[ym].add(ticker_up)
 
     upcoming_events.sort(
         key=lambda ev: (
@@ -193,6 +182,9 @@ async def get_calendar_and_forecast(
     asset_type_by_ticker: dict[str, str] = {}
 
     if eligible_tickers:
+        effective_date_col = func.coalesce(
+            AssetDividend.payment_date, AssetDividend.ex_date
+        )
         stmt = (
             select(
                 Asset.ticker,
@@ -205,8 +197,8 @@ async def get_calendar_and_forecast(
             )
             .join(Asset, Asset.id == AssetDividend.asset_id)
             .where(Asset.ticker.in_(list(eligible_tickers.keys())))
-            .where(AssetDividend.ex_date >= trailing_start)
-            .where(AssetDividend.ex_date <= today)
+            .where(effective_date_col >= trailing_start)
+            .where(effective_date_col <= today)
         )
         rows = (await db.execute(stmt)).all()
         for row in rows:
@@ -214,7 +206,7 @@ async def get_calendar_and_forecast(
             if currency != "BRL":
                 continue
             div_type_str = _enum_text(row.dividend_type)
-            if div_type_str not in _CASH_DIVIDEND_TYPES:
+            if div_type_str not in CASH_EVENT_TYPES:
                 continue
             val = Decimal(row.value_per_unit or 0)
             if val <= 0:
