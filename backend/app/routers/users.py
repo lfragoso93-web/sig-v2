@@ -5,7 +5,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.auth import get_current_user
 from app.core.limiter import get_client_ip, limiter
-from app.core.security import hash_password_async, verify_password_async
+from app.core.security import (
+    hash_password_async,
+    monotonic_timestamp,
+    verify_password_async,
+)
 from app.core.token_blacklist import revoke_user_sessions
 from app.models.user import User
 from app.schemas.user import UserPasswordUpdate, UserResponse, UserUpdate
@@ -76,17 +80,26 @@ async def change_my_password(
     user_email = current_user.email
     user_name = current_user.name or current_user.email
 
-    # Commita primeiro a nova senha para impedir que logins concorrentes ainda
-    # validem a senha antiga antes do cutoff de revogacao.
+    # Persiste nova senha e cutoff duravel atomicamente na mesma transacao.
+    current_user.tokens_valid_after = monotonic_timestamp()
     await db.commit()
 
+    # Apos o commit (nova senha ja visivel), marca revogacao em Redis e avanca
+    # o cutoff duravel para fechar a janela de logins concorrentes pre-commit.
     revoked_ts = await revoke_user_sessions(user_id)
-    await db.execute(
-        update(User)
-        .where(User.id == user_id)
-        .values(tokens_valid_after=revoked_ts)
-    )
-    await db.commit()
+    try:
+        await db.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(tokens_valid_after=revoked_ts)
+        )
+        await db.commit()
+    except Exception as exc:
+        logger.warning(
+            "Falha ao avancar cutoff pos-commit de sessoes (user_id=%s): %s",
+            user_id,
+            exc,
+        )
     try:
         await send_password_changed_email(
             user_email,

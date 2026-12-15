@@ -19,6 +19,7 @@ from app.core.security import (
     create_refresh_token,
     decode_token,
     hash_password_async,
+    monotonic_timestamp,
     verify_password_async,
 )
 from app.core.token_blacklist import (
@@ -534,25 +535,36 @@ async def reset_password(
     user_email = user.email
     user_name = user.name or user.email
     new_hashed_password = await hash_password_async(new_password)
-    await db.execute(
-        update(User)
-        .where(User.id == user_id_int)
-        .values(hashed_password=new_hashed_password)
-    )
-    # Commita primeiro a nova senha para fechar a janela em que um login
-    # concorrente ainda validaria a senha antiga antes do cutoff de revogacao.
-    await db.commit()
-
-    revoked_ts = await revoke_user_sessions(user_id_int)
-    await db.execute(
-        update(User)
-        .where(User.id == user_id_int)
-        .values(tokens_valid_after=revoked_ts)
-    )
-    await db.commit()
-
     if jti and "exp" in payload:
         await blacklist_token(jti, float(payload["exp"]))
+
+    # Persiste nova senha e cutoff duravel atomicamente na mesma transacao.
+    await db.execute(
+        update(User)
+        .where(User.id == user_id_int)
+        .values(
+            hashed_password=new_hashed_password,
+            tokens_valid_after=monotonic_timestamp(),
+        )
+    )
+    await db.commit()
+
+    # Apos o commit (nova senha ja visivel), marca revogacao em Redis e avanca
+    # o cutoff duravel para fechar a janela de logins concorrentes pre-commit.
+    revoked_ts = await revoke_user_sessions(user_id_int)
+    try:
+        await db.execute(
+            update(User)
+            .where(User.id == user_id_int)
+            .values(tokens_valid_after=revoked_ts)
+        )
+        await db.commit()
+    except Exception as exc:
+        logger.warning(
+            "Falha ao avancar cutoff pos-commit de sessoes no reset id=%s: %s",
+            user_id_int,
+            sanitize_log_value(exc),
+        )
 
     try:
         await AuditLogService.log_action(
