@@ -337,9 +337,18 @@ async def simulate_tax_aware_rebalance(
                 sell_cap = min(remaining_excess, pos_val)
 
                 # Caso A: Prejuizo latente -> venda com IR zero (tax-loss harvesting)
-                # Observacao legal: vendas com prejuizo ainda consomem o volume bruto mensal.
+                # Observacao legal: vendas com prejuizo ainda consomem o volume bruto mensal;
+                # se ja houve vendas no mes e respect_tax_exemptions=True, limita ao teto
+                # restante para nao descaracterizar isencao de lucros ja realizados no mes.
                 if gain_ratio <= 0:
-                    sell_amt = sell_cap
+                    if respect_tax_exemptions and cls == "ACAO" and acao_used > 0:
+                        sell_amt = min(sell_cap, acao_remaining)
+                    elif respect_tax_exemptions and cls == "CRIPTO" and cripto_used > 0:
+                        sell_amt = min(sell_cap, cripto_remaining)
+                    else:
+                        sell_amt = sell_cap
+                    if sell_amt < Decimal("1.00"):
+                        continue
                     est_gain = sell_amt * gain_ratio
                     est_tax = Decimal(0)
                     if cls not in _WITHHOLDING_CLASSES:
