@@ -179,6 +179,13 @@ class LlmSynthesisClient:
         errors[provider_name] = int(errors.get(provider_name, 0)) + 1
         self._telemetry["last_error_by_provider"][provider_name] = reason[:200]
 
+    async def _record_error_async(self, provider_name: str, reason: str) -> None:
+        self._record_error(provider_name, reason)
+        await self._persist_telemetry_update(
+            inc_int={f"err_cnt:{provider_name}": 1},
+            set_str={f"err_last:{provider_name}": reason[:200]},
+        )
+
     @staticmethod
     def _sanitize_history(
         history: list[dict[str, str]] | None,
@@ -379,14 +386,7 @@ class LlmSynthesisClient:
                 return res
 
         self._telemetry["fallbacks"] += 1
-        err_updates = {
-            f"err_last:{prov}": msg
-            for prov, msg in self._telemetry["last_error_by_provider"].items()
-        }
-        await self._persist_telemetry_update(
-            inc_int={"fallbacks": 1},
-            set_str=err_updates or None,
-        )
+        await self._persist_telemetry_update(inc_int={"fallbacks": 1})
         return None
 
     async def probe_provider_model(
@@ -475,7 +475,9 @@ class LlmSynthesisClient:
                     json=payload,
                 )
             if resp.status_code != 200:
-                self._record_error(ProviderId.GEMINI.value, f"HTTP {resp.status_code}")
+                await self._record_error_async(
+                    ProviderId.GEMINI.value, f"HTTP {resp.status_code}"
+                )
                 logger.debug(
                     "[llm_synthesis] Gemini HTTP %s for %s",
                     resp.status_code,
@@ -552,7 +554,9 @@ class LlmSynthesisClient:
             async with httpx.AsyncClient(timeout=timeout_seconds) as client:
                 resp = await client.post(url, headers=headers, json=body)
             if resp.status_code != 200:
-                self._record_error(provider_id.value, f"HTTP {resp.status_code}")
+                await self._record_error_async(
+                    provider_id.value, f"HTTP {resp.status_code}"
+                )
                 logger.debug(
                     "[llm_synthesis] %s HTTP %s for %s",
                     provider_id.value,

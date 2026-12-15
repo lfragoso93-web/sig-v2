@@ -62,6 +62,7 @@ async def test_llm_telemetry_persists_and_reads_from_redis(
     )
 
     writer = LlmSynthesisClient()
+    await writer._record_error_async("groq", "HTTP 429")
     await writer._persist_telemetry_update(
         inc_int={"total_calls": 3, "cache_hits": 1, "successes": 2},
         inc_float={"total_latency_ms": 500.0},
@@ -80,6 +81,8 @@ async def test_llm_telemetry_persists_and_reads_from_redis(
     assert snap["cache_hits"] == 1
     assert snap["successes"] == 2
     assert snap["avg_latency_ms"] == 250.0
+    assert snap["errors_by_provider"] == {"groq": 1}
+    assert snap["last_error_by_provider"] == {"groq": "HTTP 429"}
     assert snap["last_success_provider"] == "gemini"
     assert snap["last_success_model"] == "gemini-2.5-flash"
 
