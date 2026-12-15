@@ -149,6 +149,19 @@ export default function ProventosPage() {
             Calendário &amp; Previsão 12m
           </button>
         </div>
+
+        {activeTab === 'calendar' && (
+          <select
+            aria-label="Tipo de ativo"
+            value={assetTypeFilter}
+            onChange={e => setAssetTypeFilter(e.target.value)}
+            className="input text-xs proventos-select"
+          >
+            {ASSET_TYPE_OPTIONS.map(o => (
+              <option key={o.value} value={o.value}>{o.label}</option>
+            ))}
+          </select>
+        )}
       </div>
 
       {activeTab === 'calendar' ? (
