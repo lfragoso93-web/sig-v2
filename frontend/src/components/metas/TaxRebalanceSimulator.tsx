@@ -32,6 +32,7 @@ export interface RebalanceAction {
     | 'PREJUIZO_ZERO_IR'
     | 'ISENTO_ATE_20K'
     | 'ISENTO_ATE_35K'
+    | 'ISENTO_RENDA_FIXA'
     | 'TRIBUTAVEL_15'
     | 'TRIBUTAVEL_20'
   reason: string
@@ -71,6 +72,7 @@ const TAX_BADGE: Record<RebalanceAction['tax_status'], { label: string; color: s
   PREJUIZO_ZERO_IR: { label: 'Prejuízo (IR R$ 0)', color: 'var(--color-success)' },
   ISENTO_ATE_20K: { label: 'Isento (≤ R$ 20k)', color: 'var(--color-success)' },
   ISENTO_ATE_35K: { label: 'Isento (≤ R$ 35k)', color: 'var(--color-success)' },
+  ISENTO_RENDA_FIXA: { label: 'Isento (LCI/LCA/CRI/CRA)', color: 'var(--color-success)' },
   TRIBUTAVEL_15: { label: 'Tributável (15%)', color: 'var(--color-warning)' },
   TRIBUTAVEL_20: { label: 'Tributável (20%)', color: 'var(--color-danger, var(--color-error))' },
 }

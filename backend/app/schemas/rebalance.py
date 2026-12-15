@@ -48,6 +48,7 @@ class RebalanceActionResponse(BaseModel):
         "PREJUIZO_ZERO_IR",
         "ISENTO_ATE_20K",
         "ISENTO_ATE_35K",
+        "ISENTO_RENDA_FIXA",
         "TRIBUTAVEL_15",
         "TRIBUTAVEL_20",
     ]

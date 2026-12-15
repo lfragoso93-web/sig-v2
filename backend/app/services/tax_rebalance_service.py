@@ -49,6 +49,17 @@ _TAX_RATES: dict[str, Decimal] = {
     "RENDA_FIXA": Decimal("0.15"),
     "TESOURO_DIRETO": Decimal("0.15"),
 }
+_EXEMPT_FIXED_INCOME_TOKENS = ("LCI", "LCA", "CRI", "CRA", "LIG", "LCD")
+_WITHHOLDING_CLASSES = frozenset({"RENDA_FIXA", "TESOURO_DIRETO"})
+
+
+def _is_exempt_fixed_income_position(pos: dict[str, Any]) -> bool:
+    ticker_upper = str(pos.get("ticker") or "").upper()
+    label_upper = str(pos.get("asset_label") or "").upper()
+    return any(
+        ticker_upper.startswith(tok) or f" {tok}" in f" {label_upper}"
+        for tok in _EXEMPT_FIXED_INCOME_TOKENS
+    )
 
 
 def _round_money(value: Decimal | float) -> float:
@@ -260,88 +271,100 @@ async def simulate_tax_aware_rebalance(
                         cripto_sales_suggested += sell_amt
                         cripto_remaining = max(Decimal(0), cripto_remaining - sell_amt)
                 else:
-                    # Caso B: Lucro latente -> verifica franquia mensal e compensacao de prejuizo
-                    is_exempt_class = cls in {"ACAO", "CRIPTO"}
-                    exempt_headroom = (
-                        acao_remaining
-                        if cls == "ACAO"
-                        else (cripto_remaining if cls == "CRIPTO" else Decimal(0))
-                    )
-                    fits_exemption = (
-                        is_exempt_class
-                        and exempt_headroom >= Decimal("1.00")
-                        and (respect_tax_exemptions or sell_cap <= exempt_headroom)
-                    )
-                    max_loss_offset_sell = (
-                        (loss_credit / gain_ratio) if loss_credit > 0 else Decimal(0)
-                    )
-
-                    if fits_exemption:
-                        sell_amt = min(sell_cap, exempt_headroom)
-                        est_gain = sell_amt * gain_ratio
-                        est_tax = Decimal(0)
-                        estimated_tax_saved += est_gain * tax_rate
-                        if cls == "ACAO":
-                            acao_remaining -= sell_amt
-                            acao_sales_suggested += sell_amt
-                            tax_status = "ISENTO_ATE_20K"
-                            reason = "Dentro da isenção mensal de R$ 20.000 para vendas de Ações BR."
-                        else:
-                            cripto_remaining -= sell_amt
-                            cripto_sales_suggested += sell_amt
-                            tax_status = "ISENTO_ATE_35K"
-                            reason = "Dentro da isenção mensal de R$ 35.000 para vendas de Criptomoedas."
-                    elif respect_tax_exemptions and max_loss_offset_sell >= Decimal("1.00"):
-                        sell_amt = min(sell_cap, max_loss_offset_sell)
-                        est_gain = sell_amt * gain_ratio
-                        loss_credit = max(Decimal(0), loss_credit - est_gain)
-                        est_tax = Decimal(0)
-                        estimated_tax_saved += est_gain * tax_rate
-                        if cls == "ACAO":
-                            acao_sales_suggested += sell_amt
-                            acao_remaining = max(Decimal(0), acao_remaining - sell_amt)
-                        elif cls == "CRIPTO":
-                            cripto_sales_suggested += sell_amt
-                            cripto_remaining = max(Decimal(0), cripto_remaining - sell_amt)
-                        tax_status = "PREJUIZO_ZERO_IR"
-                        reason = (
-                            "Lucro compensado pelo prejuízo realizado no mesmo grupo fiscal "
-                            "(IR estimado R$ 0,00)."
-                        )
-                    elif respect_tax_exemptions:
-                        # Bloqueia venda tributavel com lucro para evitar IR
-                        continue
-                    else:
+                    # Caso B0: Renda Fixa isenta de IR (LCI, LCA, CRI, CRA, LIG)
+                    if cls == "RENDA_FIXA" and _is_exempt_fixed_income_position(pos):
                         sell_amt = sell_cap
                         est_gain = sell_amt * gain_ratio
-                        offset_used = min(est_gain, loss_credit)
-                        loss_credit = max(Decimal(0), loss_credit - offset_used)
-                        taxable_gain = max(Decimal(0), est_gain - offset_used)
-                        est_tax = taxable_gain * tax_rate
-                        if offset_used > 0:
-                            estimated_tax_saved += offset_used * tax_rate
-                        if cls == "ACAO":
-                            acao_sales_suggested += sell_amt
-                            acao_remaining = max(Decimal(0), acao_remaining - sell_amt)
-                        elif cls == "CRIPTO":
-                            cripto_sales_suggested += sell_amt
-                            cripto_remaining = max(Decimal(0), cripto_remaining - sell_amt)
-                        if taxable_gain <= Decimal("0.01"):
+                        est_tax = Decimal(0)
+                        estimated_tax_saved += est_gain * tax_rate
+                        tax_status = "ISENTO_RENDA_FIXA"
+                        reason = (
+                            "Título de Renda Fixa isento de IR para pessoa física "
+                            "(LCI/LCA/CRI/CRA)."
+                        )
+                    else:
+                        # Caso B: Lucro latente -> verifica franquia mensal e compensacao
+                        is_exempt_class = cls in {"ACAO", "CRIPTO"}
+                        exempt_headroom = (
+                            acao_remaining
+                            if cls == "ACAO"
+                            else (cripto_remaining if cls == "CRIPTO" else Decimal(0))
+                        )
+                        fits_exemption = (
+                            is_exempt_class
+                            and exempt_headroom >= Decimal("1.00")
+                            and (respect_tax_exemptions or sell_cap <= exempt_headroom)
+                        )
+                        max_loss_offset_sell = (
+                            (loss_credit / gain_ratio) if loss_credit > 0 else Decimal(0)
+                        )
+
+                        if fits_exemption:
+                            sell_amt = min(sell_cap, exempt_headroom)
+                            est_gain = sell_amt * gain_ratio
+                            est_tax = Decimal(0)
+                            estimated_tax_saved += est_gain * tax_rate
+                            if cls == "ACAO":
+                                acao_remaining -= sell_amt
+                                acao_sales_suggested += sell_amt
+                                tax_status = "ISENTO_ATE_20K"
+                                reason = "Dentro da isenção mensal de R$ 20.000 para vendas de Ações BR."
+                            else:
+                                cripto_remaining -= sell_amt
+                                cripto_sales_suggested += sell_amt
+                                tax_status = "ISENTO_ATE_35K"
+                                reason = "Dentro da isenção mensal de R$ 35.000 para vendas de Criptomoedas."
+                        elif respect_tax_exemptions and max_loss_offset_sell >= Decimal("1.00"):
+                            sell_amt = min(sell_cap, max_loss_offset_sell)
+                            est_gain = sell_amt * gain_ratio
+                            loss_credit = max(Decimal(0), loss_credit - est_gain)
+                            est_tax = Decimal(0)
+                            estimated_tax_saved += est_gain * tax_rate
+                            if cls == "ACAO":
+                                acao_sales_suggested += sell_amt
+                                acao_remaining = max(Decimal(0), acao_remaining - sell_amt)
+                            elif cls == "CRIPTO":
+                                cripto_sales_suggested += sell_amt
+                                cripto_remaining = max(Decimal(0), cripto_remaining - sell_amt)
                             tax_status = "PREJUIZO_ZERO_IR"
                             reason = (
-                                "Lucro integralmente compensado pelo prejuízo no mesmo "
-                                "grupo fiscal (IR R$ 0,00)."
+                                "Lucro compensado pelo prejuízo realizado no mesmo grupo fiscal "
+                                "(IR estimado R$ 0,00)."
                             )
+                        elif respect_tax_exemptions:
+                            # Bloqueia venda tributavel com lucro para evitar IR
+                            continue
                         else:
-                            tax_status = (
-                                "TRIBUTAVEL_20"
-                                if tax_rate >= Decimal("0.20")
-                                else "TRIBUTAVEL_15"
-                            )
-                            reason = (
-                                f"Venda tributável ({int(tax_rate * 100)}% sobre ganho líquido "
-                                "após compensação) habilitada fora da faixa de isenção."
-                            )
+                            sell_amt = sell_cap
+                            est_gain = sell_amt * gain_ratio
+                            offset_used = min(est_gain, loss_credit)
+                            loss_credit = max(Decimal(0), loss_credit - offset_used)
+                            taxable_gain = max(Decimal(0), est_gain - offset_used)
+                            est_tax = taxable_gain * tax_rate
+                            if offset_used > 0:
+                                estimated_tax_saved += offset_used * tax_rate
+                            if cls == "ACAO":
+                                acao_sales_suggested += sell_amt
+                                acao_remaining = max(Decimal(0), acao_remaining - sell_amt)
+                            elif cls == "CRIPTO":
+                                cripto_sales_suggested += sell_amt
+                                cripto_remaining = max(Decimal(0), cripto_remaining - sell_amt)
+                            if taxable_gain <= Decimal("0.01"):
+                                tax_status = "PREJUIZO_ZERO_IR"
+                                reason = (
+                                    "Lucro integralmente compensado pelo prejuízo no mesmo "
+                                    "grupo fiscal (IR R$ 0,00)."
+                                )
+                            else:
+                                tax_status = (
+                                    "TRIBUTAVEL_20"
+                                    if tax_rate >= Decimal("0.20")
+                                    else "TRIBUTAVEL_15"
+                                )
+                                reason = (
+                                    f"Venda tributável ({int(tax_rate * 100)}% sobre ganho líquido "
+                                    "após compensação) habilitada fora da faixa de isenção."
+                                )
 
                 if sell_amt < Decimal("1.00"):
                     continue
@@ -398,13 +421,19 @@ async def simulate_tax_aware_rebalance(
                         )
 
     total_sell = sum(sell_by_class.values(), Decimal(0))
-    available_cash = contribution + total_sell
+    # Resgates de Renda Fixa / Tesouro sofrem retencao de IR na fonte pela instituicao
+    withholding_tax = sum(
+        (tax_by_class.get(c, Decimal(0)) for c in _WITHHOLDING_CLASSES),
+        Decimal(0),
+    )
+    available_cash = max(Decimal(0), contribution + total_sell - withholding_tax)
+    net_post_total = max(Decimal(0), post_total - withholding_tax)
 
-    # 5. Fase de Compras (aloca aporte + produto das vendas nas classes subalocadas)
+    # 5. Fase de Compras (aloca aporte + produto liquido das vendas nas classes subalocadas)
     if available_cash >= Decimal("1.00") and targets_sum > 0:
         deficits: dict[str, Decimal] = {}
         for cls, tgt_pct in norm_targets.items():
-            tgt_val = post_total * (tgt_pct / Decimal("100"))
+            tgt_val = net_post_total * (tgt_pct / Decimal("100"))
             after_sell_val = values_by_class.get(cls, Decimal(0)) - sell_by_class.get(
                 cls, Decimal(0)
             )
