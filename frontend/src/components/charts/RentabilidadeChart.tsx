@@ -108,9 +108,22 @@ function formatSignedPct(value: number | null | undefined): string {
   return `${value > 0 ? '+' : ''}${formatPercent(value)}`
 }
 
-function CustomTooltip({ active, payload }: any) {
+interface RentabilidadeTooltipEntry {
+  dataKey?: string | number
+  name?: string
+  value?: number | string | null
+  color?: string
+  payload?: ChartPoint
+}
+
+interface RentabilidadeTooltipProps {
+  active?: boolean
+  payload?: RentabilidadeTooltipEntry[]
+}
+
+function CustomTooltip({ active, payload }: RentabilidadeTooltipProps) {
   if (!active || !payload?.length) return null
-  const point = payload[0]?.payload as ChartPoint | undefined
+  const point = payload[0]?.payload
   if (!point) return null
 
   return (
@@ -125,7 +138,7 @@ function CustomTooltip({ active, payload }: any) {
       <p style={{ fontWeight: 700, color: 'var(--color-text)', marginBottom: 8, fontSize: '0.825rem' }}>
         {point.fullLabel}
       </p>
-      {payload.map((entry: any) => (
+      {payload.map((entry) => (
         <div key={entry.dataKey} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, color: entry.color, marginTop: 4 }}>
           <span>{entry.name}</span>
           <span style={{ fontWeight: 650, fontVariantNumeric: 'tabular-nums' }}>

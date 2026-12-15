@@ -54,11 +54,22 @@ function buildMonthlyData(transactions: Transaction[]): MonthlyPoint[] {
   return Object.values(acc).sort((a, b) => (a.month < b.month ? -1 : 1))
 }
 
-function CustomTooltip({ active, payload, label }: any) {
+interface BarTooltipEntry {
+  dataKey?: string | number
+  value?: number
+}
+
+interface BarTooltipProps {
+  active?: boolean
+  payload?: BarTooltipEntry[]
+  label?: string
+}
+
+function CustomTooltip({ active, payload, label }: BarTooltipProps) {
   if (!active || !payload?.length) return null
 
-  const rawBuy  = payload.find((p: any) => p.dataKey === 'buy')?.value  ?? 0
-  const rawSell = payload.find((p: any) => p.dataKey === 'sell')?.value ?? 0
+  const rawBuy  = payload.find((p) => p.dataKey === 'buy')?.value  ?? 0
+  const rawSell = payload.find((p) => p.dataKey === 'sell')?.value ?? 0
 
   const buy  = Math.max(0, rawBuy)
   const sell = Math.abs(rawSell)

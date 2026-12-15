@@ -155,7 +155,7 @@ class LlmConfigService:
             active_provider=active_provider,
             effective_provider=effective_provider,
             providers=items,
-            telemetry=llm_synthesis_client.get_telemetry_snapshot(),
+            telemetry=await llm_synthesis_client.get_telemetry_snapshot_async(),
         )
 
     @staticmethod

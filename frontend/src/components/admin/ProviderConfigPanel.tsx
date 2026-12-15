@@ -16,6 +16,7 @@ import {
   ExternalLink,
 } from 'lucide-react'
 import api from '@/services/api'
+import { getApiErrorMessage } from '@/utils/apiError'
 
 export interface ProviderConfig {
   provider_id: string
@@ -89,10 +90,9 @@ export default function ProviderConfigPanel() {
       setEditingProvider(null)
       setTimeout(() => setFeedback(null), 3000)
     },
-    onError: (err: any) => {
-      const detail = err?.response?.data?.detail
+    onError: (err: unknown) => {
       setFeedback({
-        msg: typeof detail === 'string' ? detail : 'Erro ao atualizar provedor.',
+        msg: getApiErrorMessage(err, 'Erro ao atualizar provedor.'),
         isError: true,
       })
     },
@@ -105,10 +105,9 @@ export default function ProviderConfigPanel() {
       setFeedback({ msg: 'Provedor restaurado para as configurações padrão do sistema.', isError: false })
       setTimeout(() => setFeedback(null), 3000)
     },
-    onError: (err: any) => {
-      const detail = err?.response?.data?.detail
+    onError: (err: unknown) => {
       setFeedback({
-        msg: typeof detail === 'string' ? detail : 'Erro ao restaurar provedor.',
+        msg: getApiErrorMessage(err, 'Erro ao restaurar provedor.'),
         isError: true,
       })
     },
@@ -151,8 +150,7 @@ export default function ProviderConfigPanel() {
       const res = await api.post<ProviderTestResult>(`/admin/providers/${id}/test`)
       setTestResults(prev => ({ ...prev, [id]: res.data }))
       refetch()
-    } catch (err: any) {
-      const detail = err?.response?.data?.detail ?? 'Falha ao executar teste de conexão.'
+    } catch (err: unknown) {
       setTestResults(prev => ({
         ...prev,
         [id]: {
@@ -160,7 +158,7 @@ export default function ProviderConfigPanel() {
           success: false,
           status: 'PROVIDER_ERROR',
           latency_ms: 0,
-          message: typeof detail === 'string' ? detail : 'Erro de rede',
+          message: getApiErrorMessage(err, 'Falha ao executar teste de conexão.'),
           tested_at: new Date().toISOString(),
         },
       }))

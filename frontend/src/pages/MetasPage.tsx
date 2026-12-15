@@ -215,8 +215,9 @@ function GoalModal({
         monthly_contribution: monthlyContribution,
         target_date: form.target_date || null,
       })
-    } catch (saveError: any) {
-      setError(saveError?.response?.data?.detail ?? 'Falha ao salvar a meta.')
+    } catch (saveError: unknown) {
+      const detail = (saveError as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+      setError(typeof detail === 'string' ? detail : 'Falha ao salvar a meta.')
     }
   }
 

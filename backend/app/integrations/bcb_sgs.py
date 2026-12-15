@@ -20,6 +20,8 @@ from typing import Iterable, Optional
 
 import httpx
 
+from app.integrations.http_resilience import resilient_get
+
 logger = logging.getLogger(__name__)
 
 BCB_SGS_BASE_URL = "https://api.bcb.gov.br/dados/serie/bcdata.sgs"
@@ -97,7 +99,12 @@ async def _fetch_sgs_window(
         if end_date:
             params["dataFinal"] = _format_bcb_date(end_date)
 
-    response = await client.get(url, params=params)
+    response = await resilient_get(
+        client,
+        url,
+        provider="bcb_sgs",
+        params=params,
+    )
 
     # Séries mensais podem retornar 404 quando a janela não contém nenhuma
     # competência divulgada. Ex.: IPCA ainda não publicado para o mês corrente.
