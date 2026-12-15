@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
+import { useDebouncedValue } from './useDebouncedValue'
 
 export interface TreasuryItem {
   name:          string
@@ -87,39 +88,32 @@ export function formatFriendlyTreasuryTitle(name: string, ticker?: string | null
 }
 
 export function useTesouroSearch(q: string, enabled = true) {
-  const [items,   setItems]   = useState<TreasuryItem[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error,   setError]   = useState<string | null>(null)
+  const trimmed = q.trim()
+  const debouncedQ = useDebouncedValue(trimmed, 500)
+  const isReady = Boolean(enabled && debouncedQ.length >= 2)
 
-  useEffect(() => {
-    if (!enabled || q.trim().length < 2) {
-      setItems([])
-      setError(null)
-      return
-    }
+  const query = useQuery<TreasuryItem[]>({
+    queryKey: ['tesouro-search', debouncedQ.toLowerCase()],
+    enabled: isReady,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async ({ signal }) => {
+      const res = await api.get<TreasuryItem[]>(
+        `/assets/tesouro/search?q=${encodeURIComponent(debouncedQ)}`,
+        { signal }
+      )
+      return res.data.map(item => ({
+        ...item,
+        name: formatFriendlyTreasuryTitle(item.name, item.ticker),
+      }))
+    },
+  })
 
-    setLoading(true)
-    setError(null)
-    const timer = setTimeout(async () => {
-      try {
-        const res = await api.get<TreasuryItem[]>(
-          `/assets/tesouro/search?q=${encodeURIComponent(q.trim())}`
-        )
-        const items = res.data.map(item => ({
-          ...item,
-          name: formatFriendlyTreasuryTitle(item.name, item.ticker),
-        }))
-        setItems(items)
-      } catch {
-        setItems([])
-        setError('Não foi possível consultar os títulos. Tente novamente.')
-      } finally {
-        setLoading(false)
-      }
-    }, 500)
-
-    return () => clearTimeout(timer)
-  }, [q, enabled])
-
-  return { items, loading, error }
+  return {
+    items: isReady ? (query.data ?? []) : [],
+    loading: isReady && (query.isLoading || query.isFetching),
+    error: isReady && query.error
+      ? 'Não foi possível consultar os títulos. Tente novamente.'
+      : null,
+  }
 }

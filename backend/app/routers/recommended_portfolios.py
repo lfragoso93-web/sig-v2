@@ -4,7 +4,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
+from app.core.database import get_db, get_read_db
 from app.core.auth import get_current_user
 from app.core.limiter import limiter
 from app.models.user import User
@@ -22,7 +22,7 @@ router = APIRouter(tags=["recommended-portfolios"])
 
 @router.get("", response_model=list[RecommendedPortfolio])
 async def list_recommended_portfolios(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     current_user: User = Depends(get_current_user),
 ) -> list[RecommendedPortfolio]:
     """Retorna as carteiras recomendadas globais pelas 3 premissas da IA."""
@@ -32,7 +32,7 @@ async def list_recommended_portfolios(
 @router.get("/{strategy}", response_model=RecommendedPortfolio)
 async def get_recommended_portfolio(
     strategy: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     current_user: User = Depends(get_current_user),
 ) -> RecommendedPortfolio:
     """Retorna o detalhamento analítico da carteira recomendada para a premissa informada."""

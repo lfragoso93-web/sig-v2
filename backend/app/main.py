@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine
 from app.core.limiter import limiter
 from app.core.scheduler import shutdown_scheduler, start_scheduler
-from app.middleware import SecurityHeadersMiddleware
+from app.middleware import RequestIdMiddleware, SecurityHeadersMiddleware
 from app.routers import (
     admin,
     admin_providers,
@@ -222,6 +222,7 @@ app.add_middleware(
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(RequestIdMiddleware)
 
 PREFIX = "/api/v1"
 

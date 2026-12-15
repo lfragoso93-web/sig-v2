@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access_context import PortfolioAccessContext
-from app.core.database import get_db
+from app.core.database import get_read_db
 from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.position import AssetGroupOut, PortfolioSummary
@@ -37,7 +37,7 @@ def _access_context(portfolio_id: int, user: User) -> PortfolioAccessContext:
 @router.get("/{portfolio_id}/positions", response_model=List[AssetGroupOut])
 async def list_positions(
     portfolio_id: int,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     current_user: User = Depends(get_current_user),
 ):
     """Lista posicoes agrupadas usando somente dados persistidos."""
@@ -47,7 +47,7 @@ async def list_positions(
 @router.get("/{portfolio_id}/positions/summary", response_model=PortfolioSummary)
 async def portfolio_summary(
     portfolio_id: int,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_read_db),
     current_user: User = Depends(get_current_user),
 ):
     """Retorna o resumo consolidado usando somente dados persistidos."""

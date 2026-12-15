@@ -1,12 +1,13 @@
 """Leitura canônica dos snapshots patrimoniais enriquecidos com TWR."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.clock import Clock, SYSTEM_CLOCK
 from app.models.portfolio_snapshot import PortfolioSnapshot
 from app.services.portfolio_evolution_period_service import monthly_window_start
 from app.services.twr_service import compound_return_pcts
@@ -54,10 +55,11 @@ async def get_enriched_daily_evolution(
     db: AsyncSession,
     portfolio_id: int,
     days: int = 365,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> list[dict]:
     query = select(PortfolioSnapshot).where(PortfolioSnapshot.portfolio_id == portfolio_id)
     if days > 0:
-        query = query.where(PortfolioSnapshot.snapshot_date >= date.today() - timedelta(days=days))
+        query = query.where(PortfolioSnapshot.snapshot_date >= clock.today() - timedelta(days=days))
     result = await db.execute(query.order_by(PortfolioSnapshot.snapshot_date.asc()))
     return [snapshot_to_enriched_payload(row) for row in result.scalars().all()]
 

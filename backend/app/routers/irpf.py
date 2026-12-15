@@ -11,7 +11,7 @@ from sqlalchemy import extract, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access_context import PortfolioAccessContext
-from app.core.database import get_db
+from app.core.database import get_read_db
 from app.core.deps import get_current_user
 from app.core.limiter import limiter
 from app.models.transaction import Transaction
@@ -41,7 +41,7 @@ from app.services.irpf_report_service import generate_irpf_report
 
 router = APIRouter(tags=["irpf"])
 
-DbSession = Annotated[AsyncSession, Depends(get_db)]
+DbSession = Annotated[AsyncSession, Depends(get_read_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 

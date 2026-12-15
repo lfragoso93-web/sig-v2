@@ -204,6 +204,10 @@ cd backend
 
 ## 8. Governanca de Branches e Modelo de Release
 
+### Onda 2 de Melhorias Técnicas (Read-DB, Clock e X-Request-ID) - 15/12/2026
+
+Adotado `get_read_db` nos routers de leitura pura (`public_assets.py`, `fx.py`, `positions.py`, `irpf.py`, `recommended_portfolios.py`, somando-se a `treasury.py`), injetado `Clock` (`SYSTEM_CLOCK`) em `portfolio_snapshot_read_service.py` e `rentabilidade_benchmark_service.py`, e adicionado `RequestIdMiddleware` (`app/middleware/request_id.py`) para geração/propagação segura de `X-Request-ID` em todas as respostas HTTP. Cobertura adicionada em `tests/test_audit_wave2_improvements.py`.
+
 ### Correções P0/P1 de Auditoria e Hardening de Runtime - 14/12/2026
 
 Corrigido o prefixo duplicado em `app/routers/treasury.py` (unificando a rota em `/api/v1/portfolios/{portfolio_id}/treasury` com `PortfolioAccessContext` e `get_read_db`), corrigida a ordenação SQL de match exato em `app/routers/public_assets.py`, adicionado `@limiter.limit("15/minute")` em `/recommended-portfolios/simulate` e nas exportações PDF/CSV de `app/routers/irpf.py`, reduzido o TTL padrão do `access_token` (`ACCESS_TOKEN_EXPIRE_MINUTES`) para 30 minutos em `app/core/config.py`, e alinhado `RUNTIME_MIGRATION_TARGET` para `20261114_perf_query_indexes` (com Redis `maxmemory 96mb`) em `docker-compose.oci.yml`. Cobertura de regressão adicionada em `tests/test_audit_p0_p1_fixes.py`.

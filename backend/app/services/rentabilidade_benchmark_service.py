@@ -9,6 +9,7 @@ from dateutil.relativedelta import relativedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.clock import Clock, SYSTEM_CLOCK
 from app.models.asset import Asset
 from app.models.asset_price import AssetPrice
 from app.models.rate_history import RateHistory
@@ -104,8 +105,9 @@ async def get_persisted_monthly_benchmarks(
     db: AsyncSession,
     months: int = 12,
     end_date: date | None = None,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> dict:
-    reference = end_date or date.today()
+    reference = end_date or clock.today()
     start = _period_start(months, reference)
 
     cdi = await _macro_monthly(db, "CDI", start, reference)
@@ -208,13 +210,14 @@ async def get_persisted_daily_benchmarks(
     db: AsyncSession,
     days: int = 30,
     end_date: date | None = None,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> dict:
     """Retorna retornos diários de CDI e IBOV lidos exclusivamente do banco.
 
     IPCA possui divulgação mensal e é reportado explicitamente como ``monthly_only``,
     sem interpolação artificial.
     """
-    reference = end_date or date.today()
+    reference = end_date or clock.today()
     start = reference - timedelta(days=days) if days > 0 else None
 
     cdi = await _macro_daily(db, "CDI", start, reference)

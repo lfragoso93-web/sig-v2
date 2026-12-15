@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import api from '../services/api'
 import { useAppStore } from '../store/appStore'
 import { getApiErrorMessage } from '../utils/apiError'
@@ -25,27 +25,25 @@ export interface TreasuryItem {
 
 export function useTreasury() {
   const portfolioId = useAppStore((s) => s.selectedPortfolioId)
-  const [items, setItems] = useState<TreasuryItem[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
 
-  const fetchAll = useCallback(async () => {
-    if (!portfolioId) { setItems([]); return }
-    setLoading(true)
-    setError(null)
-    try {
+  const query = useQuery<TreasuryItem[]>({
+    queryKey: ['treasury', portfolioId],
+    enabled: Boolean(portfolioId),
+    queryFn: async ({ signal }) => {
       const { data } = await api.get<TreasuryItem[]>(
-        `/portfolios/${portfolioId}/treasury`
+        `/portfolios/${portfolioId}/treasury`,
+        { signal }
       )
-      setItems(data)
-    } catch (error: unknown) {
-      setError(getApiErrorMessage(error, 'Erro ao carregar Tesouro Direto'))
-    } finally {
-      setLoading(false)
-    }
-  }, [portfolioId])
+      return data
+    },
+  })
 
-  useEffect(() => { fetchAll() }, [fetchAll])
-
-  return { items, loading, error, refetch: fetchAll }
+  return {
+    items: portfolioId ? (query.data ?? []) : [],
+    loading: query.isLoading || query.isFetching,
+    error: query.error
+      ? getApiErrorMessage(query.error, 'Erro ao carregar Tesouro Direto')
+      : null,
+    refetch: query.refetch,
+  }
 }
