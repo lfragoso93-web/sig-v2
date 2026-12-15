@@ -837,7 +837,7 @@ export default function MetasPage() {
         </div>
       )}
 
-      <TaxRebalanceSimulator portfolioId={selectedPortfolioId} />
+      <TaxRebalanceSimulator key={selectedPortfolioId} portfolioId={selectedPortfolioId} />
 
       <GoalModal
         open={modalOpen}

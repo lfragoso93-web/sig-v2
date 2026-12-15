@@ -227,6 +227,7 @@ async def simulate_tax_aware_rebalance(
             cls_positions = sorted(positions_by_class.get(cls, []), key=_pos_sort_key)
             tax_rate = _TAX_RATES.get(cls, Decimal("0.15"))
             remaining_excess = excess
+            loss_credit = Decimal(0)
 
             for pos in cls_positions:
                 if remaining_excess <= Decimal("1.00"):
@@ -246,6 +247,7 @@ async def simulate_tax_aware_rebalance(
                     sell_amt = sell_cap
                     est_gain = sell_amt * gain_ratio
                     est_tax = Decimal(0)
+                    loss_credit += abs(est_gain)
                     tax_status = "PREJUIZO_ZERO_IR"
                     reason = (
                         "Posição com prejuízo latente: venda sem IR (gera crédito "
@@ -258,7 +260,7 @@ async def simulate_tax_aware_rebalance(
                         cripto_sales_suggested += sell_amt
                         cripto_remaining = max(Decimal(0), cripto_remaining - sell_amt)
                 else:
-                    # Caso B: Lucro latente -> verifica franquia mensal (ACAO 20k / CRIPTO 35k)
+                    # Caso B: Lucro latente -> verifica franquia mensal e compensacao de prejuizo
                     is_exempt_class = cls in {"ACAO", "CRIPTO"}
                     exempt_headroom = (
                         acao_remaining
@@ -269,6 +271,9 @@ async def simulate_tax_aware_rebalance(
                         is_exempt_class
                         and exempt_headroom >= Decimal("1.00")
                         and (respect_tax_exemptions or sell_cap <= exempt_headroom)
+                    )
+                    max_loss_offset_sell = (
+                        (loss_credit / gain_ratio) if loss_credit > 0 else Decimal(0)
                     )
 
                     if fits_exemption:
@@ -286,28 +291,57 @@ async def simulate_tax_aware_rebalance(
                             cripto_sales_suggested += sell_amt
                             tax_status = "ISENTO_ATE_35K"
                             reason = "Dentro da isenção mensal de R$ 35.000 para vendas de Criptomoedas."
-                    elif respect_tax_exemptions:
-                        # Bloqueia venda tributavel com lucro para evitar IR
-                        continue
-                    else:
-                        sell_amt = sell_cap
+                    elif respect_tax_exemptions and max_loss_offset_sell >= Decimal("1.00"):
+                        sell_amt = min(sell_cap, max_loss_offset_sell)
                         est_gain = sell_amt * gain_ratio
-                        est_tax = max(Decimal(0), est_gain * tax_rate)
+                        loss_credit = max(Decimal(0), loss_credit - est_gain)
+                        est_tax = Decimal(0)
+                        estimated_tax_saved += est_gain * tax_rate
                         if cls == "ACAO":
                             acao_sales_suggested += sell_amt
                             acao_remaining = max(Decimal(0), acao_remaining - sell_amt)
                         elif cls == "CRIPTO":
                             cripto_sales_suggested += sell_amt
                             cripto_remaining = max(Decimal(0), cripto_remaining - sell_amt)
-                        tax_status = (
-                            "TRIBUTAVEL_20"
-                            if tax_rate >= Decimal("0.20")
-                            else "TRIBUTAVEL_15"
-                        )
+                        tax_status = "PREJUIZO_ZERO_IR"
                         reason = (
-                            f"Venda tributável ({int(tax_rate * 100)}% sobre ganho de capital) "
-                            "habilitada fora da faixa de isenção."
+                            "Lucro compensado pelo prejuízo realizado no mesmo grupo fiscal "
+                            "(IR estimado R$ 0,00)."
                         )
+                    elif respect_tax_exemptions:
+                        # Bloqueia venda tributavel com lucro para evitar IR
+                        continue
+                    else:
+                        sell_amt = sell_cap
+                        est_gain = sell_amt * gain_ratio
+                        offset_used = min(est_gain, loss_credit)
+                        loss_credit = max(Decimal(0), loss_credit - offset_used)
+                        taxable_gain = max(Decimal(0), est_gain - offset_used)
+                        est_tax = taxable_gain * tax_rate
+                        if offset_used > 0:
+                            estimated_tax_saved += offset_used * tax_rate
+                        if cls == "ACAO":
+                            acao_sales_suggested += sell_amt
+                            acao_remaining = max(Decimal(0), acao_remaining - sell_amt)
+                        elif cls == "CRIPTO":
+                            cripto_sales_suggested += sell_amt
+                            cripto_remaining = max(Decimal(0), cripto_remaining - sell_amt)
+                        if taxable_gain <= Decimal("0.01"):
+                            tax_status = "PREJUIZO_ZERO_IR"
+                            reason = (
+                                "Lucro integralmente compensado pelo prejuízo no mesmo "
+                                "grupo fiscal (IR R$ 0,00)."
+                            )
+                        else:
+                            tax_status = (
+                                "TRIBUTAVEL_20"
+                                if tax_rate >= Decimal("0.20")
+                                else "TRIBUTAVEL_15"
+                            )
+                            reason = (
+                                f"Venda tributável ({int(tax_rate * 100)}% sobre ganho líquido "
+                                "após compensação) habilitada fora da faixa de isenção."
+                            )
 
                 if sell_amt < Decimal("1.00"):
                     continue
