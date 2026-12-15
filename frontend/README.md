@@ -86,8 +86,9 @@ frontend/
 - **Calculadora de Rendimentos:** Simulação de aportes periódicos, juros compostos e projeção de renda passiva.
 - **Simulador de Renda Fixa:** Comparação lado a lado entre títulos (CDB, LCI, LCA, CRI, CRA, Debêntures e Tesouro) com aplicação automática da tabela regressiva ou isenção fiscal conforme a taxonomia canônica. Operam em memória, sem persistir dados na carteira.
 
-### 3.4 Tabela Oficial de Proventos (`components/proventos/`)
+### 3.4 Tabela Oficial de Proventos, Calendário e Previsão 12m (`components/proventos/`)
 - Apresenta os eventos monetários com detalhamento de tipo (Dividendo, JCP, Rendimento), Data COM (corte), Data de Pagamento e Valor Unitário líquido, consumindo o contrato canônico `pre-prod-dividends-seed.v2` com direitos calculados sob demanda.
+- Na aba **Calendário & Previsão 12m** (`ProventosCalendarForecastSection.tsx`), exibe gráfico empilhado de renda passiva projetada para os próximos 12 meses (Confirmado vs. Projetado), barra de progresso para meta de renda passiva mensal, calendário de próximos pagamentos confirmados e ranking dos principais pagadores projetados.
 
 ### 3.5 Hierarquia Canônica de Roteamento (`/carteira/*`)
 - A navegação unificada é centralizada sob a raiz canônica `/carteira/*` (definida em `src/router/portfolioRoutes.ts`).

@@ -94,3 +94,63 @@ class ProventosDistributionResponse(BaseModel):
     asset_type: str
     total: float
     percentage: float = Field(ge=0, le=100)
+
+
+class ProventoCalendarEventResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    ticker: str
+    asset_type: str
+    dividend_type: DividendType
+    status: DividendStatus
+    record_date: date | None
+    ex_date: date
+    payment_date: date | None
+    quantity: float
+    value_per_unit: float
+    gross_value: float
+    net_value: float
+
+
+class ProventoForecastMonthResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    year: int
+    month: int = Field(ge=1, le=12)
+    label: str
+    confirmed_net: float = Field(ge=0)
+    projected_net: float = Field(ge=0)
+    total_estimated_net: float = Field(ge=0)
+    confirmed_events_count: int = Field(ge=0)
+
+
+class ProventoForecastAssetResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ticker: str
+    asset_type: str
+    current_quantity: float = Field(gt=0)
+    trailing_12m_net_per_unit: float = Field(ge=0)
+    projected_annual_net: float = Field(ge=0)
+    projected_monthly_avg: float = Field(ge=0)
+    confirmed_upcoming_net: float = Field(ge=0)
+    payment_months: list[int]
+
+
+class ProventosCalendarForecastResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reference_date: date
+    months_ahead: int = Field(ge=3, le=24)
+    confirmed_upcoming_total: float = Field(ge=0)
+    next_payment_date: date | None
+    next_payment_total: float = Field(ge=0)
+    projected_12m_total: float = Field(ge=0)
+    projected_monthly_avg: float = Field(ge=0)
+    covered_positions_count: int = Field(ge=0)
+    total_eligible_positions_count: int = Field(ge=0)
+    methodology_note: str
+    upcoming_events: list[ProventoCalendarEventResponse]
+    forecast_months: list[ProventoForecastMonthResponse]
+    by_asset: list[ProventoForecastAssetResponse]

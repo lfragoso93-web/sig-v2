@@ -103,6 +103,7 @@ export function invalidatePortfolioKeys(qc: ReturnType<typeof useQueryClient>, p
   // IRPF e proventos
   qc.invalidateQueries({ queryKey: ['irpf-anos',            portfolioId] })
   qc.invalidateQueries({ queryKey: ['proventos-summary',    portfolioId] })
+  qc.invalidateQueries({ queryKey: ['proventos-calendar-forecast', portfolioId] })
   // Eventos corporativos e frações
   qc.invalidateQueries({ queryKey: ['portfolio-pending-corporate-fractions', portfolioId] })
   qc.invalidateQueries({ queryKey: ['portfolio-corporate-rights', portfolioId] })

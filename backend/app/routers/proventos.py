@@ -2,16 +2,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access_context import PortfolioAccessContext
-from app.core.database import get_db
+from app.core.database import get_db, get_read_db
 from app.core.deps import get_current_user
 from app.models.dividend_enums import DividendStatus, DividendType
 from app.models.user import User
 from app.schemas.proventos import (
+    ProventosCalendarForecastResponse,
     ProventosDistributionResponse,
     ProventosListResponse,
     ProventosMonthlyHistoryResponse,
     ProventosSummaryResponse,
 )
+from app.services.proventos_forecast_service import get_calendar_and_forecast
 from app.services.proventos_service import (
     READ_PORTFOLIO_PROVENTOS,
     get_distribution,
@@ -149,4 +151,25 @@ async def proventos_distribuicao(
         year=year,
         asset_type=asset_type,
         dividend_type=_parse_dividend_type(dividend_type),
+    )
+
+
+@router.get(
+    "/calendario-previsao",
+    response_model=ProventosCalendarForecastResponse,
+    summary="Calendario de proximos proventos e previsao de renda passiva",
+)
+async def proventos_calendario_previsao(
+    portfolio_id: int,
+    months_ahead: int = Query(12, ge=3, le=24),
+    asset_type: str | None = Query(None),
+    db: AsyncSession = Depends(get_read_db),
+    current_user: User = Depends(get_current_user),
+):
+    access = _access_context(portfolio_id, current_user)
+    return await get_calendar_and_forecast(
+        db,
+        access,
+        months_ahead=months_ahead,
+        asset_type=asset_type,
     )

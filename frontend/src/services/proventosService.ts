@@ -88,6 +88,58 @@ export interface ProventosFilters {
   dividend_type?: string
 }
 
+export interface ProventoCalendarEvent {
+  id: number
+  ticker: string
+  asset_type: string
+  dividend_type: ProventoType
+  status: ProventoStatus
+  record_date: string | null
+  ex_date: string
+  payment_date: string | null
+  quantity: number
+  value_per_unit: number
+  gross_value: number
+  net_value: number
+}
+
+export interface ProventoForecastMonth {
+  year: number
+  month: number
+  label: string
+  confirmed_net: number
+  projected_net: number
+  total_estimated_net: number
+  confirmed_events_count: number
+}
+
+export interface ProventoForecastAsset {
+  ticker: string
+  asset_type: string
+  current_quantity: number
+  trailing_12m_net_per_unit: number
+  projected_annual_net: number
+  projected_monthly_avg: number
+  confirmed_upcoming_net: number
+  payment_months: number[]
+}
+
+export interface ProventosCalendarForecast {
+  reference_date: string
+  months_ahead: number
+  confirmed_upcoming_total: number
+  next_payment_date: string | null
+  next_payment_total: number
+  projected_12m_total: number
+  projected_monthly_avg: number
+  covered_positions_count: number
+  total_eligible_positions_count: number
+  methodology_note: string
+  upcoming_events: ProventoCalendarEvent[]
+  forecast_months: ProventoForecastMonth[]
+  by_asset: ProventoForecastAsset[]
+}
+
 export const proventosService = {
   getSummary: (portfolioId: number, params?: ProventosFilters) =>
     api.get<ProventosSummary>(`/portfolios/${portfolioId}/proventos/summary`, { params }).then(r => r.data),
@@ -110,4 +162,14 @@ export const proventosService = {
     portfolioId: number,
     params?: ProventosFilters & { page?: number; page_size?: number },
   ) => api.get<ProventosListResponse>(`/portfolios/${portfolioId}/proventos`, { params }).then(r => r.data),
+
+  getCalendarForecast: (
+    portfolioId: number,
+    params?: { months_ahead?: number; asset_type?: string },
+  ) =>
+    api
+      .get<ProventosCalendarForecast>(`/portfolios/${portfolioId}/proventos/calendario-previsao`, {
+        params,
+      })
+      .then(r => r.data),
 }
