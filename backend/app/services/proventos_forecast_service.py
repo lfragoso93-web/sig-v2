@@ -110,6 +110,7 @@ async def get_calendar_and_forecast(
     confirmed_by_ym: dict[tuple[int, int], Decimal] = defaultdict(lambda: Decimal(0))
     confirmed_count_by_ym: dict[tuple[int, int], int] = defaultdict(int)
     confirmed_tickers_by_ym: dict[tuple[int, int], set[str]] = defaultdict(set)
+    paid_current_month_tickers: set[str] = set()
     confirmed_by_ticker: dict[str, Decimal] = defaultdict(lambda: Decimal(0))
 
     for item in entitlements:
@@ -124,6 +125,15 @@ async def get_calendar_and_forecast(
             continue
 
         payment_date = item.event.payment_date
+        if (
+            payment_date is not None
+            and payment_date <= today
+            and payment_date.year == today.year
+            and payment_date.month == today.month
+        ):
+            paid_current_month_tickers.add(item.ticker.upper())
+            continue
+
         is_upcoming = payment_date is None or payment_date > today
         if not is_upcoming:
             continue
@@ -260,8 +270,11 @@ async def get_calendar_and_forecast(
         confirmed_tickers = confirmed_tickers_by_ym.get(ym, set())
 
         projected_net = Decimal(0)
+        is_current_month = offset == 0
         for ticker_up, (qty, _norm_type) in eligible_tickers.items():
             if ticker_up in confirmed_tickers:
+                continue
+            if is_current_month and ticker_up in paid_current_month_tickers:
                 continue
             unit_in_month = per_unit_by_ticker_month.get(ticker_up, {}).get(
                 target_month_date.month, Decimal(0)
