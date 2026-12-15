@@ -8,7 +8,7 @@ services:
 
   redis:
     user: redis
-    command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru --save "" --appendonly no
+    command: redis-server --maxmemory 96mb --maxmemory-policy allkeys-lru --save "" --appendonly no
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -28,7 +28,7 @@ services:
       APP_DEBUG: "false"
       PYTHONDONTWRITEBYTECODE: "1"
       HOME: /tmp
-      RUNTIME_MIGRATION_TARGET: "20261111_fraction_settlements"
+      RUNTIME_MIGRATION_TARGET: "20261114_perf_query_indexes"
     security_opt:
       - no-new-privileges:true
     cap_drop:

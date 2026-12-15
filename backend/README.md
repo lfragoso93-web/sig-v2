@@ -204,6 +204,10 @@ cd backend
 
 ## 8. Governanca de Branches e Modelo de Release
 
+### Correções P0/P1 de Auditoria e Hardening de Runtime - 14/12/2026
+
+Corrigido o prefixo duplicado em `app/routers/treasury.py` (unificando a rota em `/api/v1/portfolios/{portfolio_id}/treasury` com `PortfolioAccessContext` e `get_read_db`), corrigida a ordenação SQL de match exato em `app/routers/public_assets.py`, adicionado `@limiter.limit("15/minute")` em `/recommended-portfolios/simulate` e nas exportações PDF/CSV de `app/routers/irpf.py`, reduzido o TTL padrão do `access_token` (`ACCESS_TOKEN_EXPIRE_MINUTES`) para 30 minutos em `app/core/config.py`, e alinhado `RUNTIME_MIGRATION_TARGET` para `20261114_perf_query_indexes` (com Redis `maxmemory 96mb`) em `docker-compose.oci.yml`. Cobertura de regressão adicionada em `tests/test_audit_p0_p1_fixes.py`.
+
 ### Remediação CodeQL/Semgrep OSS e Hardening Fase 2 - 01/12/2026
 
 Remediados todos os achados estáticos de backend do CodeQL e Semgrep OSS: eliminadas todas as interpolações dinâmicas em `sqlalchemy.text(f"...")` em 8 serviços (`asset_last_price_refresh_service.py`, `portfolio_delete_service.py`, `pre_prod_dependency_introspection.py` via `sa.inspect(..., schema="main")`, `pre_prod_export_service.py`, `pre_prod_inventory_service.py`, `pre_prod_isolated_cleanup_executor.py`, `pre_prod_isolated_cleanup_reconciliation.py`, `user_test_readiness_service.py`) e em 10 revisões Alembic usando SQLAlchemy Core (`select`/`delete`/`table`) ou SQL literal estático; removidos termos e identificadores sensíveis de logs em `token_blacklist.py`, `auth_service.py` e `email_service.py`; e atualizados os contratos em `tests/test_security_hardening_phase1_contract.py` (parsing estrutural das diretivas CSP, verificação de SHA-pinning em workflows e `cooldown` no Dependabot) e `tests/test_security_hardening_phase2_contract.py`.

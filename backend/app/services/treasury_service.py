@@ -13,8 +13,9 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.portfolio import Portfolio
+from app.core.access_context import PortfolioAccessContext, PortfolioAccessDenied
 from app.models.transaction import OperationType, Transaction
+from app.repositories.portfolio_access_repository import get_accessible_portfolio
 from app.services.persisted_current_price_query_service import (
     get_persisted_current_prices,
 )
@@ -24,21 +25,7 @@ from app.services.treasury_catalog_query_service import (
 from app.services.treasury_catalog_service import resolve_treasury_symbol
 
 TREASURY_ASSET_TYPES = {"tesouro_direto", "tesouro direto", "treasury", "TESOURO_DIRETO"}
-
-
-async def _assert_portfolio_owner(
-    db: AsyncSession,
-    portfolio_id: int,
-    user_id: int,
-) -> None:
-    result = await db.execute(
-        select(Portfolio).where(
-            Portfolio.id == portfolio_id,
-            Portfolio.user_id == user_id,
-        )
-    )
-    if not result.scalar_one_or_none():
-        raise HTTPException(status_code=403, detail="Acesso negado ao portfolio.")
+READ_TREASURY_POSITIONS = "read_treasury_positions"
 
 
 def _is_treasury(asset_type: Optional[str]) -> bool:
@@ -48,17 +35,18 @@ def _is_treasury(asset_type: Optional[str]) -> bool:
     return raw.strip().lower() in {item.lower() for item in TREASURY_ASSET_TYPES}
 
 
-async def list_treasury(
+async def list_treasury_for_access(
     db: AsyncSession,
-    portfolio_id: int,
-    user_id: int,
+    access: PortfolioAccessContext,
     only_active: bool = False,
 ) -> list[dict]:
-    await _assert_portfolio_owner(db, portfolio_id, user_id)
+    await get_accessible_portfolio(
+        db, access, required_permission=READ_TREASURY_POSITIONS
+    )
 
     stmt = (
         select(Transaction)
-        .where(Transaction.portfolio_id == portfolio_id)
+        .where(Transaction.portfolio_id == access.portfolio_id)
         .order_by(Transaction.date.asc(), Transaction.id.asc())
     )
 
@@ -66,6 +54,23 @@ async def list_treasury(
     all_txs = result.scalars().all()
     treasury_txs = [tx for tx in all_txs if _is_treasury(tx.asset_type)]
     return await enrich_with_current_prices(db, treasury_txs, only_active=only_active)
+
+
+async def list_treasury(
+    db: AsyncSession,
+    portfolio_id: int,
+    user_id: int,
+    only_active: bool = False,
+) -> list[dict]:
+    access = PortfolioAccessContext.for_user(
+        user_id=user_id,
+        portfolio_id=portfolio_id,
+        permissions=frozenset({READ_TREASURY_POSITIONS}),
+    )
+    try:
+        return await list_treasury_for_access(db, access, only_active=only_active)
+    except PortfolioAccessDenied as exc:
+        raise HTTPException(status_code=403, detail="Acesso negado ao portfolio.") from exc
 
 
 async def get_treasury_by_portfolio(

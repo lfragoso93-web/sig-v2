@@ -74,7 +74,7 @@ async def public_search_assets(
         )
         # Prioriza correspondência exata / prefixo no ticker
         stmt = stmt.order_by(
-            func.lower(Asset.ticker) == q_clean.lower(),
+            (func.lower(Asset.ticker) == q_clean.lower()).desc(),
             Asset.ticker.ilike(f"{q_clean}%").desc(),
             Asset.ticker.asc(),
         )
