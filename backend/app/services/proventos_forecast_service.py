@@ -15,7 +15,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from dateutil.relativedelta import relativedelta
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access_context import PortfolioAccessContext
@@ -32,6 +32,10 @@ from app.services.canonical_dividend_entitlement import (
 from app.services.canonical_dividend_entitlement_reader import (
     load_portfolio_dividend_entitlements,
     normalize_asset_type,
+)
+from app.services.corporate_action_engine import NormalizedCorporateAction
+from app.services.corporate_action_position_reader import (
+    load_global_corporate_actions_by_ticker,
 )
 from app.services.historical_position_projection_reader import load_open_positions_as_of
 
@@ -68,6 +72,23 @@ def _net_unit_value(value_per_unit: Decimal, dividend_type_str: str) -> Decimal:
     if dividend_type_str == DividendType.JCP.value:
         return value_per_unit * JCP_NET_FACTOR
     return value_per_unit
+
+
+def _cumulative_quantity_factor_after(
+    actions: list[NormalizedCorporateAction],
+    reference_ex_date: date,
+    through_date: date,
+) -> Decimal:
+    """Retorna o fator acumulado de eventos corporativos apos ``reference_ex_date``."""
+    factor = Decimal(1)
+    for action in actions:
+        if (
+            action.automatically_affects_quantity
+            and action.quantity_factor > 0
+            and reference_ex_date < action.event_date <= through_date
+        ):
+            factor *= action.quantity_factor
+    return factor
 
 
 async def get_calendar_and_forecast(
@@ -182,8 +203,9 @@ async def get_calendar_and_forecast(
     asset_type_by_ticker: dict[str, str] = {}
 
     if eligible_tickers:
-        effective_date_col = func.coalesce(
-            AssetDividend.payment_date, AssetDividend.ex_date
+        ticker_keys = list(eligible_tickers.keys())
+        actions_by_ticker = await load_global_corporate_actions_by_ticker(
+            db, ticker_keys
         )
         stmt = (
             select(
@@ -196,9 +218,10 @@ async def get_calendar_and_forecast(
                 AssetDividend.value_per_unit,
             )
             .join(Asset, Asset.id == AssetDividend.asset_id)
-            .where(Asset.ticker.in_(list(eligible_tickers.keys())))
-            .where(effective_date_col >= trailing_start)
-            .where(effective_date_col <= today)
+            .where(Asset.ticker.in_(ticker_keys))
+            .where(AssetDividend.payment_date.is_not(None))
+            .where(AssetDividend.payment_date >= trailing_start)
+            .where(AssetDividend.payment_date <= today)
         )
         rows = (await db.execute(stmt)).all()
         for row in rows:
@@ -209,14 +232,19 @@ async def get_calendar_and_forecast(
             if div_type_str not in CASH_EVENT_TYPES:
                 continue
             val = Decimal(row.value_per_unit or 0)
-            if val <= 0:
-                continue
-            ref_date = row.payment_date or row.ex_date
-            if ref_date > today:
+            if val <= 0 or row.payment_date is None or row.payment_date > today:
                 continue
             ticker_up = row.ticker.upper()
             net_unit = _net_unit_value(val, div_type_str)
-            per_unit_by_ticker_month[ticker_up][ref_date.month] += net_unit
+            corp_factor = _cumulative_quantity_factor_after(
+                actions_by_ticker.get(ticker_up, []),
+                row.ex_date,
+                today,
+            )
+            adjusted_net_unit = net_unit / corp_factor
+            per_unit_by_ticker_month[ticker_up][row.payment_date.month] += (
+                adjusted_net_unit
+            )
             if row.asset_type:
                 asset_type_by_ticker[ticker_up] = _enum_text(row.asset_type)
 

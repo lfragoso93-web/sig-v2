@@ -126,6 +126,10 @@ async def test_calendar_and_forecast_combines_confirmed_and_projected_without_do
         "app.services.proventos_forecast_service.load_open_positions_as_of",
         AsyncMock(return_value=open_positions),
     )
+    monkeypatch.setattr(
+        "app.services.proventos_forecast_service.load_global_corporate_actions_by_ticker",
+        AsyncMock(return_value={}),
+    )
 
     # Historico 12m em asset_dividends:
     # - MXRF11 pagou R$ 0.10 em Jun e R$ 0.10 em Jul
@@ -207,3 +211,72 @@ async def test_calendar_and_forecast_combines_confirmed_and_projected_without_do
     assert data["by_asset"][0]["projected_annual_net"] == 42.5
     assert data["by_asset"][1]["ticker"] == "MXRF11"
     assert data["by_asset"][1]["projected_annual_net"] == 20.0
+
+
+@pytest.mark.asyncio
+async def test_forecast_normalizes_pre_split_dividend_per_unit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.corporate_action_engine import (
+        CorporateActionKind,
+        NormalizedCorporateAction,
+    )
+
+    clock = FrozenClock(datetime(2026, 6, 10, 12, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(
+        "app.services.proventos_forecast_service.get_accessible_portfolio",
+        AsyncMock(return_value=SimpleNamespace(id=10, user_id=1)),
+    )
+    monkeypatch.setattr(
+        "app.services.proventos_forecast_service.load_portfolio_dividend_entitlements",
+        AsyncMock(return_value=[]),
+    )
+    # Posicao atual ja ajustada apos desdobramento 10:1 -> 1.000 cotas
+    monkeypatch.setattr(
+        "app.services.proventos_forecast_service.load_open_positions_as_of",
+        AsyncMock(
+            return_value={
+                "HGLG11": (SimpleNamespace(quantity=Decimal("1000")), "FII", None),
+            }
+        ),
+    )
+    split_action = NormalizedCorporateAction(
+        source="canonical",
+        source_event_id="split-1",
+        ticker="HGLG11",
+        event_date=date(2026, 1, 10),
+        kind=CorporateActionKind.SPLIT,
+        quantity_factor=Decimal("10"),
+        raw_payload={},
+    )
+    monkeypatch.setattr(
+        "app.services.proventos_forecast_service.load_global_corporate_actions_by_ticker",
+        AsyncMock(return_value={"HGLG11": [split_action]}),
+    )
+
+    # Provento pre-split (2025-07): R$ 1,00/cota antiga -> R$ 0,10/cota atual * 1000 = R$ 100
+    db_rows = [
+        SimpleNamespace(
+            ticker="HGLG11",
+            asset_type="FII",
+            currency="BRL",
+            dividend_type=DividendType.RENDIMENTO,
+            ex_date=date(2025, 7, 1),
+            payment_date=date(2025, 7, 15),
+            value_per_unit=Decimal("1.00"),
+        )
+    ]
+    db = AsyncMock()
+    db_result = MagicMock()
+    db_result.all.return_value = db_rows
+    db.execute.return_value = db_result
+
+    access = PortfolioAccessContext.for_user(
+        user_id=1,
+        portfolio_id=10,
+        permissions=frozenset({READ_PORTFOLIO_PROVENTOS}),
+    )
+    data = await get_calendar_and_forecast(db, access, months_ahead=12, clock=clock)
+    assert data["projected_12m_total"] == 100.0
+    assert data["by_asset"][0]["trailing_12m_net_per_unit"] == 0.1
+    assert data["by_asset"][0]["projected_annual_net"] == 100.0
