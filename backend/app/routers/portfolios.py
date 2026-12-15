@@ -15,11 +15,16 @@ from fastapi import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
+from app.core.database import get_db, get_read_db
 from app.core.access_context import PortfolioAccessContext
 from app.core.deps import get_current_user
 from app.core.limiter import limiter
 from app.models.user import User
+from app.services.monthly_report_pdf_service import (
+    READ_PORTFOLIO_MONTHLY_REPORT,
+    build_monthly_report_data,
+    render_monthly_report_pdf,
+)
 from app.schemas.asset_portfolio_insight import AssetPortfolioInsightResponse
 from app.schemas.portfolio import (
     ClassTargetWithCurrent,
@@ -547,6 +552,40 @@ async def export_portfolio_positions_csv(
         headers={
             "Content-Disposition": (
                 f'attachment; filename="portfolio_{portfolio_id}_positions.csv"'
+            )
+        },
+    )
+
+
+@router.get("/{portfolio_id}/monthly-report/pdf", tags=["reports", "export"])
+@limiter.limit("15/minute")
+async def download_monthly_report_pdf(
+    request: Request,
+    portfolio_id: int,
+    year: int = Query(..., ge=2000, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    db: AsyncSession = Depends(get_read_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Gera e retorna o Extrato Executivo Mensal Consolidado da carteira em PDF."""
+    access = PortfolioAccessContext.for_user(
+        user_id=current_user.id,
+        portfolio_id=portfolio_id,
+        permissions=frozenset({READ_PORTFOLIO_MONTHLY_REPORT}),
+    )
+    report_data = await build_monthly_report_data(
+        db,
+        access,
+        year=year,
+        month=month,
+    )
+    pdf_bytes = render_monthly_report_pdf(report_data)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="extrato_mensal_{year}_{month:02d}_{portfolio_id}.pdf"'
             )
         },
     )
