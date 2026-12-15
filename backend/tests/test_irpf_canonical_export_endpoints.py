@@ -5,8 +5,21 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from starlette.requests import Request
 from app.routers.irpf import download_irpf_csv, download_irpf_pdf
 from app.services.irpf_canonical_export_service import IrpfCanonicalExport
+
+
+def _dummy_request(path: str) -> Request:
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": path,
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+        }
+    )
 
 
 def _canonical_export() -> IrpfCanonicalExport:
@@ -46,7 +59,13 @@ async def test_pdf_endpoint_uses_only_canonical_export_composition() -> None:
             new=AsyncMock(side_effect=AssertionError("legacy report must not be used")),
         ),
     ):
-        response = await download_irpf_pdf(7, 2024, db, user)
+        response = await download_irpf_pdf(
+            _dummy_request("/api/v1/portfolios/7/irpf/2024/pdf"),
+            7,
+            2024,
+            db,
+            user,
+        )
 
     args, _ = compose.await_args
     assert args[0] is db and args[1].user_id == 9 and args[2] == 2024
@@ -72,7 +91,13 @@ async def test_csv_endpoint_uses_only_canonical_export_composition() -> None:
             new=AsyncMock(side_effect=AssertionError("legacy report must not be used")),
         ),
     ):
-        response = await download_irpf_csv(7, 2024, db, user)
+        response = await download_irpf_csv(
+            _dummy_request("/api/v1/portfolios/7/irpf/2024/csv"),
+            7,
+            2024,
+            db,
+            user,
+        )
 
     args, _ = compose.await_args
     assert args[0] is db and args[1].user_id == 9 and args[2] == 2024
