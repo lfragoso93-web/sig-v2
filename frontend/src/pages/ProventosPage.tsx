@@ -10,8 +10,9 @@ import KpiCard from '@/components/ui/KpiCard'
 import ProventosDonutChart from '@/components/charts/ProventosDonutChart'
 import ProventosHistoricoTable from '@/components/proventos/ProventosHistoricoTable'
 import MeusProventosTable from '@/components/proventos/MeusProventosTable'
+import ProventosCalendarForecastSection from '@/components/proventos/ProventosCalendarForecastSection'
 import EmptyState from '@/components/ui/EmptyState'
-import { DollarSign } from 'lucide-react'
+import { CalendarDays, DollarSign, LayoutGrid } from 'lucide-react'
 import { useAppStore } from '@/store/appStore'
 import AssetDetailDrawer from '@/components/portfolio/AssetDetailDrawer'
 
@@ -48,6 +49,7 @@ export default function ProventosPage() {
   const [yearFilter, setYearFilter] = useState<number | undefined>(undefined)
   const [page, setPage] = useState(1)
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<'overview' | 'calendar'>('overview')
 
   useEffect(() => {
     setPage(1)
@@ -111,6 +113,52 @@ export default function ProventosPage() {
 
   return (
     <div className="page-container proventos-page">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div
+          role="tablist"
+          aria-label="Visualização de proventos"
+          className="inline-flex items-center gap-1 p-1 rounded-lg"
+          style={{ background: 'var(--color-surface-offset)' }}
+        >
+          <button
+            role="tab"
+            type="button"
+            aria-selected={activeTab === 'overview'}
+            onClick={() => setActiveTab('overview')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors"
+            style={{
+              background: activeTab === 'overview' ? 'var(--color-surface)' : 'transparent',
+              color: activeTab === 'overview' ? 'var(--color-primary)' : 'var(--color-text-muted)',
+            }}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            Visão Geral
+          </button>
+          <button
+            role="tab"
+            type="button"
+            aria-selected={activeTab === 'calendar'}
+            onClick={() => setActiveTab('calendar')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors"
+            style={{
+              background: activeTab === 'calendar' ? 'var(--color-surface)' : 'transparent',
+              color: activeTab === 'calendar' ? 'var(--color-primary)' : 'var(--color-text-muted)',
+            }}
+          >
+            <CalendarDays className="w-3.5 h-3.5" />
+            Calendário &amp; Previsão 12m
+          </button>
+        </div>
+      </div>
+
+      {activeTab === 'calendar' ? (
+        <ProventosCalendarForecastSection
+          portfolioId={portfolioId}
+          assetTypeFilter={assetTypeFilter || undefined}
+          onTickerClick={setSelectedTicker}
+        />
+      ) : (
+        <>
       <div className="kpi-grid proventos-kpi-grid">
         {loadingSummary && [...Array(4)].map((_, i) => (
           <div key={i} data-testid="proventos-kpi-loading" className="card h-24 skeleton rounded" />
@@ -185,6 +233,8 @@ export default function ProventosPage() {
           </div>
         </div>
       </div>
+        </>
+      )}
 
       {selectedTicker && (
         <AssetDetailDrawer

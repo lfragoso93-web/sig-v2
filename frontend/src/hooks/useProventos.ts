@@ -1,8 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import {
   proventosService,
+  ProventoCalendarEvent,
   ProventoDistribution,
+  ProventoForecastAsset,
+  ProventoForecastMonth,
   ProventoItem,
+  ProventosCalendarForecast,
   ProventosFilters,
   ProventosHistoricoMes,
   ProventosListResponse,
@@ -11,8 +15,12 @@ import {
 
 // re-exporta tipos para componentes que importam daqui
 export type {
+  ProventoCalendarEvent,
   ProventoDistribution,
+  ProventoForecastAsset,
+  ProventoForecastMonth,
   ProventoItem,
+  ProventosCalendarForecast,
   ProventosFilters,
   ProventosHistoricoMes,
   ProventosListResponse,
@@ -69,5 +77,18 @@ export function useProventosList(
     queryKey:    ['proventos-list', portfolioId, params],
     queryFn:     () => proventosService.getList(portfolioId!, params),
     enabled:     !!portfolioId,
+  })
+}
+
+// ─── Calendario e Previsao de Renda Passiva 12m ──────────────────────────
+
+export function useProventosCalendarForecast(
+  portfolioId: number | null,
+  params?: { months_ahead?: number; asset_type?: string },
+) {
+  return useQuery<ProventosCalendarForecast>({
+    queryKey: ['proventos-calendar-forecast', portfolioId, params],
+    queryFn:  () => proventosService.getCalendarForecast(portfolioId!, params),
+    enabled:  !!portfolioId,
   })
 }
