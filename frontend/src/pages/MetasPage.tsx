@@ -30,6 +30,7 @@ import {
   GoalCreate,
 } from '@/hooks/useGoals'
 import { useClassTargets, ClassTargetRow } from '@/hooks/useClassTargets'
+import TaxRebalanceSimulator from '@/components/metas/TaxRebalanceSimulator'
 import EmptyState from '@/components/ui/EmptyState'
 import SkeletonCard from '@/components/ui/SkeletonCard'
 
@@ -835,6 +836,8 @@ export default function MetasPage() {
           )}
         </div>
       )}
+
+      <TaxRebalanceSimulator key={selectedPortfolioId} portfolioId={selectedPortfolioId} />
 
       <GoalModal
         open={modalOpen}
