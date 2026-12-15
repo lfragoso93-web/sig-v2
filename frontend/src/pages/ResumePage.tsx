@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { BarChart2, TrendingUp, DollarSign, Briefcase, AlertTriangle } from 'lucide-react'
+import { BarChart2, TrendingUp, DollarSign, Briefcase, AlertTriangle, FileText } from 'lucide-react'
 import {
   usePortfolioList,
   usePositions,
@@ -26,6 +26,7 @@ import EmptyState from '@/components/ui/EmptyState'
 import PatrimonioBarChart, { type PatrimonioEvolutionPoint } from '@/components/charts/PatrimonioBarChart'
 import EvolutionClassSelect from '@/components/charts/EvolutionClassSelect'
 import PositionTable from '@/components/resume/PositionTable'
+import MonthlyReportModal from '@/components/resume/MonthlyReportModal'
 import CreatePortfolioModal from '@/components/modals/CreatePortfolioModal'
 import { ASSET_CLASS_ALL, assetTypeLabel } from '@/utils/assetTypes'
 
@@ -84,6 +85,7 @@ export default function ResumePage() {
   const [period,          setPeriod]          = useState<PeriodOption>('all')
   const [assetClass,      setAssetClass]      = useState(ASSET_CLASS_ALL)
   const [showCreateModal, setShowCreateModal] = useState(false)
+  const [showReportModal, setShowReportModal] = useState(false)
 
   const { data: portfolios, isLoading: loadingPortfolios } = usePortfolioList()
 
@@ -312,6 +314,24 @@ export default function ResumePage() {
 
   return (
     <div className="page-container">
+      {portfolioId && (
+        <div className="flex items-center justify-end mb-3">
+          <button
+            type="button"
+            onClick={() => setShowReportModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+            style={{
+              background: 'var(--color-surface-2)',
+              color: 'var(--color-text)',
+              border: '1px solid oklch(from var(--color-text) l c h / 0.12)',
+              cursor: 'pointer',
+            }}
+          >
+            <FileText className="w-3.5 h-3.5" style={{ color: 'var(--color-primary)' }} />
+            Extrato Mensal (PDF)
+          </button>
+        </div>
+      )}
 
       <div className="kpi-grid">
         {loadingKpiCards ? (
@@ -480,6 +500,13 @@ export default function ResumePage() {
         <div className="card">
           <EmptyState icon={DollarSign} title="Nenhum ativo encontrado" description="Adicione um lançamento para começar a acompanhar sua carteira." />
         </div>
+      )}
+
+      {showReportModal && portfolioId && (
+        <MonthlyReportModal
+          portfolioId={portfolioId}
+          onClose={() => setShowReportModal(false)}
+        />
       )}
     </div>
   )
