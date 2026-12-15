@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.access_context import PortfolioAccessContext
 from app.core.asset_types import asset_type_label
 from app.core.clock import SYSTEM_CLOCK, Clock
+from app.models.fixed_income_contract import FixedIncomeContract
 from app.models.transaction import OperationType, Transaction
 from app.repositories.portfolio_access_repository import get_accessible_portfolio
 from app.services.class_target_service import get_targets_map
@@ -101,6 +102,36 @@ async def _load_latest_buy_date_by_ticker(
         if t_up not in latest:
             latest[t_up] = row.date
     return latest
+
+
+async def _load_illiquid_fixed_income_names(
+    db: AsyncSession,
+    portfolio_id: int,
+    today: date,
+) -> set[str]:
+    """Retorna nomes/tickers de contratos de Renda Fixa sem liquidez imediata."""
+    stmt = select(
+        FixedIncomeContract.display_name,
+        FixedIncomeContract.liquidity_type,
+        FixedIncomeContract.maturity_date,
+        FixedIncomeContract.grace_period_end,
+    ).where(FixedIncomeContract.portfolio_id == portfolio_id)
+    rows = (await db.execute(stmt)).all()
+    illiquid: set[str] = set()
+    for row in rows:
+        liq = str(row.liquidity_type or "").upper()
+        locked_maturity = (
+            liq == "AT_MATURITY"
+            and row.maturity_date is not None
+            and row.maturity_date > today
+        )
+        locked_grace = (
+            row.grace_period_end is not None and row.grace_period_end > today
+        )
+        if locked_maturity or locked_grace:
+            if row.display_name:
+                illiquid.add(str(row.display_name).strip().upper())
+    return illiquid
 
 
 async def _load_current_month_sales_by_class(
@@ -300,6 +331,11 @@ async def simulate_tax_aware_rebalance(
             if (not respect_tax_exemptions and rf_tickers)
             else {}
         )
+        illiquid_rf_names = (
+            await _load_illiquid_fixed_income_names(db, portfolio.id, today)
+            if positions_by_class.get("RENDA_FIXA")
+            else set()
+        )
         for cls in sorted(values_by_class.keys()):
             cur_val = values_by_class[cls]
             tgt_val = post_total * (norm_targets.get(cls, Decimal(0)) / Decimal("100"))
@@ -322,6 +358,11 @@ async def simulate_tax_aware_rebalance(
             for pos in cls_positions:
                 if remaining_excess <= Decimal("1.00"):
                     break
+                if cls == "RENDA_FIXA":
+                    pos_name = str(pos.get("ticker") or "").strip().upper()
+                    pos_label = str(pos.get("asset_label") or "").strip().upper()
+                    if pos_name in illiquid_rf_names or pos_label in illiquid_rf_names:
+                        continue
                 if cls in _WITHHOLDING_CLASSES:
                     buy_dt = latest_rf_buy_dates.get(str(pos["ticker"]).upper())
                     holding_days = (today - buy_dt).days if buy_dt is not None else None
@@ -336,13 +377,22 @@ async def simulate_tax_aware_rebalance(
                 gain_ratio = (gain_total / pos_val) if pos_val > 0 else Decimal(0)
 
                 sell_cap = min(remaining_excess, pos_val)
+                is_same_day_dt = (
+                    cls in _DAY_TRADE_CLASSES
+                    and (cls, str(pos["ticker"]).upper()) in today_dt_buys
+                )
 
                 # Caso A: Prejuizo latente -> venda com IR zero (tax-loss harvesting)
                 # Observacao legal: vendas com prejuizo ainda consomem o volume bruto mensal;
                 # se ja houve vendas no mes e respect_tax_exemptions=True, limita ao teto
                 # restante para nao descaracterizar isencao de lucros ja realizados no mes.
                 if gain_ratio <= 0:
-                    if respect_tax_exemptions and cls == "ACAO" and acao_used > 0:
+                    if (
+                        respect_tax_exemptions
+                        and cls == "ACAO"
+                        and acao_used > 0
+                        and not is_same_day_dt
+                    ):
                         sell_amt = min(sell_cap, acao_remaining)
                     elif respect_tax_exemptions and cls == "CRIPTO" and cripto_used > 0:
                         sell_amt = min(sell_cap, cripto_remaining)
@@ -352,14 +402,14 @@ async def simulate_tax_aware_rebalance(
                         continue
                     est_gain = sell_amt * gain_ratio
                     est_tax = Decimal(0)
-                    if cls not in _WITHHOLDING_CLASSES:
+                    if cls not in _WITHHOLDING_CLASSES and not is_same_day_dt:
                         loss_credit += abs(est_gain)
                     tax_status = "PREJUIZO_ZERO_IR"
                     reason = (
                         "Posição com prejuízo latente: venda sem IR (gera crédito "
                         "compensável em lucros futuros)."
                     )
-                    if cls == "ACAO":
+                    if cls == "ACAO" and not is_same_day_dt:
                         acao_sales_suggested += sell_amt
                         acao_remaining = max(Decimal(0), acao_remaining - sell_amt)
                     elif cls == "CRIPTO":
@@ -379,10 +429,7 @@ async def simulate_tax_aware_rebalance(
                         )
                     else:
                         # Caso B: Lucro latente -> verifica franquia mensal e compensacao
-                        is_same_day_acao = (
-                            cls in _DAY_TRADE_CLASSES
-                            and (cls, str(pos["ticker"]).upper()) in today_dt_buys
-                        )
+                        is_same_day_acao = is_same_day_dt
                         effective_rate = (
                             Decimal("0.20") if is_same_day_acao else tax_rate
                         )

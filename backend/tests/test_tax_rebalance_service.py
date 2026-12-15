@@ -109,7 +109,9 @@ async def test_tax_aware_rebalance_respects_20k_acao_exemption_and_avoids_fii_ta
             currency="BRL",
         )
     ]
-    db.execute.return_value = tx_res
+    empty_res = MagicMock()
+    empty_res.all.return_value = []
+    db.execute.side_effect = [tx_res, empty_res]
 
     access = PortfolioAccessContext.for_user(
         user_id=1,
@@ -200,7 +202,9 @@ async def test_tax_aware_rebalance_prioritizes_loss_position_with_zero_tax(
     db = AsyncMock()
     tx_res = MagicMock()
     tx_res.all.return_value = []
-    db.execute.return_value = tx_res
+    empty_res = MagicMock()
+    empty_res.all.return_value = []
+    db.execute.side_effect = [tx_res, empty_res]
 
     access = PortfolioAccessContext.for_user(
         user_id=1,
