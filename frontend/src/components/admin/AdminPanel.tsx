@@ -8,13 +8,14 @@
  *   5. Central de Bootstrap
  *   6. Audit Logs
  */
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Users, Settings, BarChart2, Trash2, Power, Plus, Save,
   ChevronDown, ChevronUp, Loader2, Pencil, Check, KeyRound, Unlock, BookOpen, Database, Server, Zap, Mail, Send, AlertTriangle, CheckCircle2, Clock3,
 } from 'lucide-react'
 import api from '@/services/api'
+import { getApiErrorMessage } from '@/utils/apiError'
 import PasswordInput from '@/components/ui/PasswordInput'
 import AuditLogsPanel from '@/components/admin/AuditLogsPanel'
 import BackupPanel from '@/components/admin/BackupPanel'
@@ -156,10 +157,9 @@ function ResetPasswordForm({ userId, onClose }: { userId: number; onClose: () =>
       setFeedback({ msg: 'Senha redefinida com sucesso.', isError: false })
       setTimeout(onClose, 1500)
     },
-    onError: (e: any) => {
-      const detail = e?.response?.data?.detail
+    onError: (e: unknown) => {
       setFeedback({
-        msg: typeof detail === 'string' ? detail : 'Erro ao redefinir senha.',
+        msg: getApiErrorMessage(e, 'Erro ao redefinir senha.'),
         isError: true,
       })
     },
@@ -246,10 +246,12 @@ function UsersSection() {
   const [userFeedback,    setUserFeedback]    = useState<{ userId: number; msg: string; isError: boolean } | null>(null)
   const [resettingId,     setResettingId]     = useState<number | null>(null)
 
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
   const handleSearch = (v: string) => {
     setSearch(v)
-    clearTimeout((window as any)._adminSearchTimer)
-    ;(window as any)._adminSearchTimer = setTimeout(() => { setDebouncedSearch(v); setPage(1) }, 400)
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+    searchTimerRef.current = setTimeout(() => { setDebouncedSearch(v); setPage(1) }, 400)
   }
 
   const { data, isLoading } = useQuery({
@@ -268,11 +270,10 @@ function UsersSection() {
       qc.invalidateQueries({ queryKey: ['admin-users'] })
       setUserFeedback({ userId: id, msg: 'Bloqueios de login e recuperação removidos.', isError: false })
     },
-    onError: (e: any, id) => {
-      const detail = e?.response?.data?.detail
+    onError: (e: unknown, id) => {
       setUserFeedback({
         userId: id,
-        msg: typeof detail === 'string' ? detail : 'Erro ao desbloquear usuário.',
+        msg: getApiErrorMessage(e, 'Erro ao desbloquear usuário.'),
         isError: true,
       })
     },
@@ -286,11 +287,10 @@ function UsersSection() {
       setUserFeedback({ userId: vars.id, msg: 'Usuário atualizado.', isError: false })
       setEditingUser(null)
     },
-    onError: (e: any, vars) => {
-      const detail = e?.response?.data?.detail
+    onError: (e: unknown, vars) => {
       setUserFeedback({
         userId: vars.id,
-        msg: typeof detail === 'string' ? detail : 'Erro ao atualizar usuário.',
+        msg: getApiErrorMessage(e, 'Erro ao atualizar usuário.'),
         isError: true,
       })
     },
@@ -594,10 +594,9 @@ function SmtpTestSection() {
       setTestResult(res)
       setReqError(null)
     },
-    onError: (err: any) => {
-      const detail = err?.response?.data?.detail
+    onError: (err: unknown) => {
       setTestResult(null)
-      setReqError(typeof detail === 'string' ? detail : 'Informe um e-mail válido para realizar o teste.')
+      setReqError(getApiErrorMessage(err, 'Informe um e-mail válido para realizar o teste.'))
     },
   })
 

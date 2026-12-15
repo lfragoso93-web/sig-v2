@@ -17,6 +17,8 @@ from typing import Iterable
 
 import httpx
 
+from app.integrations.http_resilience import resilient_get
+
 logger = logging.getLogger(__name__)
 
 _URLS = (
@@ -252,7 +254,11 @@ async def _download_year(year: int) -> bytes | None:
         for template in _URLS:
             url = template.format(year=year)
             try:
-                response = await client.get(url)
+                response = await resilient_get(
+                    client,
+                    url,
+                    provider="b3_cotahist",
+                )
                 if response.status_code == 200 and response.content:
                     return response.content
             except Exception as exc:

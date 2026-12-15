@@ -17,6 +17,8 @@ from typing import Iterable
 
 import httpx
 
+from app.integrations.http_resilience import resilient_get
+
 logger = logging.getLogger(__name__)
 
 _PACKAGE_ENDPOINTS = (
@@ -51,7 +53,13 @@ async def discover_csv_resources(client: httpx.AsyncClient) -> list[str]:
     for endpoint in _PACKAGE_ENDPOINTS:
         for dataset_id in _DATASET_IDS:
             try:
-                response = await client.get(endpoint, params={"id": dataset_id}, timeout=25.0)
+                response = await resilient_get(
+                    client,
+                    endpoint,
+                    provider="tesouro_transparente",
+                    params={"id": dataset_id},
+                    timeout=25.0,
+                )
                 response.raise_for_status()
                 urls = _resource_urls(response.json())
                 if urls:
@@ -320,7 +328,12 @@ async def fetch_official_treasury_history(
         resources = await discover_csv_resources(client)
         for url in resources:
             try:
-                response = await client.get(url, timeout=90.0)
+                response = await resilient_get(
+                    client,
+                    url,
+                    provider="tesouro_transparente",
+                    timeout=90.0,
+                )
                 response.raise_for_status()
                 parsed = parse_history_csv(
                     response.text,
@@ -361,7 +374,12 @@ async def fetch_official_treasury_quote(
         best: tuple[datetime, float, float | None] | None = None
         for url in resources:
             try:
-                response = await client.get(url, timeout=90.0)
+                response = await resilient_get(
+                    client,
+                    url,
+                    provider="tesouro_transparente",
+                    timeout=90.0,
+                )
                 response.raise_for_status()
                 parsed = parse_quote_csv(response.text, wanted, target_date)
             except Exception as exc:

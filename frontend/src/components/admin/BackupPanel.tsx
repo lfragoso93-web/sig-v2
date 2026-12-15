@@ -5,6 +5,7 @@ import {
   AlertTriangle, CheckCircle, ChevronDown, ChevronUp,
 } from 'lucide-react'
 import api from '@/services/api'
+import { getApiErrorMessage } from '@/utils/apiError'
 
 interface Backup {
   filename: string
@@ -68,10 +69,9 @@ export default function BackupPanel() {
       setFeedback({ msg: 'Solicitação de backup registrada.', isError: false })
       refetchOperations()
     },
-    onError: (e: any) => {
-      const detail = e?.response?.data?.detail
+    onError: (e: unknown) => {
       setFeedback({
-        msg: typeof detail === 'string' ? detail : 'Erro ao criar backup.',
+        msg: getApiErrorMessage(e, 'Erro ao criar backup.'),
         isError: true,
       })
     },
@@ -84,10 +84,9 @@ export default function BackupPanel() {
       setFeedback({ msg: 'Backup deletado com sucesso.', isError: false })
       refetch()
     },
-    onError: (e: any) => {
-      const detail = e?.response?.data?.detail
+    onError: (e: unknown) => {
       setFeedback({
-        msg: typeof detail === 'string' ? detail : 'Erro ao deletar backup.',
+        msg: getApiErrorMessage(e, 'Erro ao deletar backup.'),
         isError: true,
       })
     },
@@ -109,11 +108,10 @@ export default function BackupPanel() {
       setRestorePassword('')
       refetchOperations()
     },
-    onError: (e: any) => {
-      const detail = e?.response?.data?.detail
+    onError: (e: unknown) => {
       setRestorePassword('')
       setFeedback({
-        msg: typeof detail === 'string' ? detail : 'Erro ao restaurar backup.',
+        msg: getApiErrorMessage(e, 'Erro ao restaurar backup.'),
         isError: true,
       })
     },

@@ -204,6 +204,10 @@ cd backend
 
 ## 8. Governanca de Branches e Modelo de Release
 
+### Onda 3 de Melhorias Técnicas (Resiliência HTTP, Telemetria LLM em Redis e Tuning Postgres) - 15/12/2026
+
+Conectado `resilient_get` (`app/integrations/http_resilience.py`) aos clientes `bcb_sgs.py`, `tesouro_transparente.py` e `b3_cotahist.py`; persistida a telemetria de `LlmSynthesisClient` no Redis (`sgi:llm:telemetry:v1`, com `get_telemetry_snapshot_async()` e fallback em memória); e ajustado o tuning do PostgreSQL em `docker-compose.yml` (`shared_buffers=256MB`, `work_mem=8MB`). Cobertura adicionada em `tests/test_audit_wave3_improvements.py`.
+
 ### Onda 2 de Melhorias Técnicas (Read-DB, Clock e X-Request-ID) - 15/12/2026
 
 Adotado `get_read_db` nos routers de leitura pura (`public_assets.py`, `fx.py`, `positions.py`, `irpf.py`, `recommended_portfolios.py`, somando-se a `treasury.py`), injetado `Clock` (`SYSTEM_CLOCK`) em `portfolio_snapshot_read_service.py` e `rentabilidade_benchmark_service.py`, e adicionado `RequestIdMiddleware` (`app/middleware/request_id.py`) para geração/propagação segura de `X-Request-ID` em todas as respostas HTTP. Cobertura adicionada em `tests/test_audit_wave2_improvements.py`.

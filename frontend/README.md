@@ -113,9 +113,10 @@ frontend/
 - Histórico de eventos corporativos aplicados aos ativos da carteira (grupamentos, desdobramentos, bonificações) na página de Patrimônio.
 - Rastreamento explícito do status de liquidação de resíduos fracionários: exibe valor creditado em conta com indicação de liquidação (`R$ X,XX (Leilão liquidado)`) ou status `A confirmar (Aguardando leilão)` sem inferência de valor prévio.
 
-### 3.9 Padronização de Cache (`TanStack Query`) e Acessibilidade (`Modal.tsx`)
+### 3.9 Padronização de Cache (`TanStack Query`), Tipagem Estrita e Acessibilidade (`Modal.tsx`)
 - Todos os hooks de consulta de mercado e carteira — incluindo `useTreasury`, `useTreasuryPrice`, `useTesouroSearch`, `useTickerQuote` e `useTickerSuggest` (com `useDebouncedValue` e cancelamento via `AbortSignal`) — operam padronizados sobre `@tanstack/react-query`.
 - O componente base `Modal.tsx` implementa *focus trap* (`Tab`/`Shift+Tab`), tecla `Escape` e restauração automática de foco ao fechar (`Modal.test.tsx`).
+- Eliminados usos explícitos de `any` e temporizadores globais em `window` nos painéis administrativos (`AdminPanel`, `BackupPanel`, `ProviderConfigPanel`, `BootstrapPanel`), gráficos (`RentabilidadeChart`, `TransactionsBarChart`) e `MetasPage`, padronizando o tratamento de erros via `getApiErrorMessage`.
 
 ---
 

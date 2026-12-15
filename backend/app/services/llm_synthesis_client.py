@@ -23,7 +23,7 @@ from typing import Any
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cache import cache_get, cache_set
+from app.core.cache import cache_get, cache_set, get_redis
 from app.core.log_safety import sanitize_log_value
 from app.core.provider_registry import (
     LLM_PROVIDER_IDS,
@@ -65,6 +65,10 @@ def _strip_json_fences(raw: str) -> str:
     return cleaned
 
 
+_LLM_TELEMETRY_REDIS_KEY = "sgi:llm:telemetry:v1"
+_LLM_TELEMETRY_TTL_SECONDS = 30 * 24 * 3600
+
+
 class LlmSynthesisClient:
     """Orquestra chamadas opcionais ao LLM selecionado pelo SuperAdmin (com fallback)."""
 
@@ -101,6 +105,74 @@ class LlmSynthesisClient:
             "last_success_model": self._telemetry["last_success_model"],
             "last_success_at": self._telemetry["last_success_at"],
         }
+
+    async def _persist_telemetry_update(
+        self,
+        *,
+        inc_int: dict[str, int] | None = None,
+        inc_float: dict[str, float] | None = None,
+        set_str: dict[str, str] | None = None,
+    ) -> None:
+        """Persiste incrementos e metadados de telemetria no Redis (fail-safe)."""
+        try:
+            redis = await get_redis()
+            if not redis:
+                return
+            for field, delta in (inc_int or {}).items():
+                await redis.hincrby(_LLM_TELEMETRY_REDIS_KEY, field, int(delta))
+            for field, delta in (inc_float or {}).items():
+                await redis.hincrbyfloat(_LLM_TELEMETRY_REDIS_KEY, field, float(delta))
+            if set_str:
+                await redis.hset(_LLM_TELEMETRY_REDIS_KEY, mapping=set_str)
+            await redis.expire(_LLM_TELEMETRY_REDIS_KEY, _LLM_TELEMETRY_TTL_SECONDS)
+        except Exception:
+            pass
+
+    async def get_telemetry_snapshot_async(self) -> dict[str, Any]:
+        """Lê telemetria agregada do Redis (sobrevive a restarts/workers), com fallback em memória."""
+        try:
+            redis = await get_redis()
+            if redis:
+                raw = await redis.hgetall(_LLM_TELEMETRY_REDIS_KEY)
+                if raw:
+                    decoded = {
+                        (k.decode("utf-8") if isinstance(k, bytes) else str(k)): (
+                            v.decode("utf-8") if isinstance(v, bytes) else str(v)
+                        )
+                        for k, v in raw.items()
+                    }
+                    total_calls = int(decoded.get("total_calls", 0))
+                    cache_hits = int(decoded.get("cache_hits", 0))
+                    successes = int(decoded.get("successes", 0))
+                    fallbacks = int(decoded.get("fallbacks", 0))
+                    total_latency_ms = float(decoded.get("total_latency_ms", 0.0))
+                    avg_ms = (
+                        round(total_latency_ms / successes, 1)
+                        if successes > 0
+                        else 0.0
+                    )
+                    errors_by_provider: dict[str, int] = {}
+                    last_error_by_provider: dict[str, str] = {}
+                    for key, val in decoded.items():
+                        if key.startswith("err_cnt:"):
+                            errors_by_provider[key[len("err_cnt:"):]] = int(val)
+                        elif key.startswith("err_last:"):
+                            last_error_by_provider[key[len("err_last:"):]] = val
+                    return {
+                        "total_calls": total_calls,
+                        "cache_hits": cache_hits,
+                        "successes": successes,
+                        "fallbacks": fallbacks,
+                        "avg_latency_ms": avg_ms,
+                        "errors_by_provider": errors_by_provider,
+                        "last_error_by_provider": last_error_by_provider,
+                        "last_success_provider": decoded.get("last_success_provider"),
+                        "last_success_model": decoded.get("last_success_model"),
+                        "last_success_at": decoded.get("last_success_at"),
+                    }
+        except Exception:
+            pass
+        return self.get_telemetry_snapshot()
 
     def _record_error(self, provider_name: str, reason: str) -> None:
         errors = self._telemetry["errors_by_provider"]
@@ -209,6 +281,7 @@ class LlmSynthesisClient:
 
         clean_history = self._sanitize_history(history)
         self._telemetry["total_calls"] += 1
+        await self._persist_telemetry_update(inc_int={"total_calls": 1})
 
         use_cache = cache_ttl_seconds > 0 and not clean_history
         if use_cache:
@@ -225,6 +298,7 @@ class LlmSynthesisClient:
                 cached_raw = await cache_get(ckey)
                 if isinstance(cached_raw, dict) and cached_raw.get("text"):
                     self._telemetry["cache_hits"] += 1
+                    await self._persist_telemetry_update(inc_int={"cache_hits": 1})
                     return LlmSynthesisResult(
                         text=str(cached_raw["text"]),
                         provider=str(cached_raw.get("provider", primary_pid.value)),
@@ -265,11 +339,21 @@ class LlmSynthesisClient:
                 )
             if res is not None:
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                now_iso = datetime.now(timezone.utc).isoformat()
                 self._telemetry["successes"] += 1
                 self._telemetry["total_latency_ms"] += elapsed_ms
                 self._telemetry["last_success_provider"] = res.provider
                 self._telemetry["last_success_model"] = res.model
-                self._telemetry["last_success_at"] = datetime.now(timezone.utc).isoformat()
+                self._telemetry["last_success_at"] = now_iso
+                await self._persist_telemetry_update(
+                    inc_int={"successes": 1},
+                    inc_float={"total_latency_ms": elapsed_ms},
+                    set_str={
+                        "last_success_provider": res.provider,
+                        "last_success_model": res.model,
+                        "last_success_at": now_iso,
+                    },
+                )
                 if use_cache:
                     ckey = self._cache_key(
                         provider=res.provider,
@@ -295,6 +379,14 @@ class LlmSynthesisClient:
                 return res
 
         self._telemetry["fallbacks"] += 1
+        err_updates = {
+            f"err_last:{prov}": msg
+            for prov, msg in self._telemetry["last_error_by_provider"].items()
+        }
+        await self._persist_telemetry_update(
+            inc_int={"fallbacks": 1},
+            set_str=err_updates or None,
+        )
         return None
 
     async def probe_provider_model(

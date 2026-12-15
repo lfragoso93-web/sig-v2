@@ -13,6 +13,7 @@ import {
   Server, ShieldCheck,
 } from 'lucide-react'
 import api from '@/services/api'
+import { getApiErrorMessage } from '@/utils/apiError'
 
 export interface BootstrapStage {
   id: string
@@ -76,9 +77,8 @@ export default function BootstrapPanel() {
       setSelectedStageForModal(null)
       queryClient.invalidateQueries({ queryKey: ['admin-bootstrap-status'] })
     },
-    onError: (err: any) => {
-      const detail = err.response?.data?.detail || err.message || 'Erro ao disparar bootstrap.'
-      setFeedback({ msg: detail, isError: true })
+    onError: (err: unknown) => {
+      setFeedback({ msg: getApiErrorMessage(err, 'Erro ao disparar bootstrap.'), isError: true })
     },
   })
 
