@@ -66,15 +66,54 @@ def _round_money(value: Decimal | float) -> float:
     return float(Decimal(str(value)).quantize(_MONEY_STEP, rounding=ROUND_HALF_UP))
 
 
+def _regressive_fixed_income_rate(holding_days: int | None) -> Decimal:
+    """Tabela regressiva de IR da Renda Fixa / Tesouro Direto (conservadora)."""
+    if holding_days is None or holding_days <= 180:
+        return Decimal("0.225")
+    if holding_days <= 360:
+        return Decimal("0.20")
+    if holding_days <= 720:
+        return Decimal("0.175")
+    return Decimal("0.15")
+
+
+async def _load_latest_buy_date_by_ticker(
+    db: AsyncSession,
+    portfolio_id: int,
+    tickers: list[str],
+    today: date,
+) -> dict[str, date]:
+    if not tickers:
+        return {}
+    stmt = (
+        select(Transaction.ticker, Transaction.date)
+        .where(Transaction.portfolio_id == portfolio_id)
+        .where(Transaction.operation == OperationType.buy)
+        .where(Transaction.ticker.in_(tickers))
+        .where(Transaction.date <= today)
+        .order_by(Transaction.date.desc())
+    )
+    rows = (await db.execute(stmt)).all()
+    latest: dict[str, date] = {}
+    for row in rows:
+        t_up = str(row.ticker).upper()
+        if t_up not in latest:
+            latest[t_up] = row.date
+    return latest
+
+
 async def _load_current_month_sales_by_class(
     db: AsyncSession,
     portfolio_id: int,
     today: date,
 ) -> dict[str, Decimal]:
-    """Soma o volume bruto vendido no mes corrente por classe de ativo."""
+    """Soma o volume bruto de vendas comuns (excluindo day trade) no mes corrente."""
     month_start = today.replace(day=1)
     stmt = (
         select(
+            Transaction.ticker,
+            Transaction.date,
+            Transaction.operation,
             Transaction.asset_type,
             Transaction.quantity,
             Transaction.price,
@@ -82,15 +121,36 @@ async def _load_current_month_sales_by_class(
             Transaction.currency,
         )
         .where(Transaction.portfolio_id == portfolio_id)
-        .where(Transaction.operation == OperationType.sell)
         .where(Transaction.date >= month_start)
         .where(Transaction.date <= today)
     )
     rows = (await db.execute(stmt)).all()
+
+    # Mapeia compras do mesmo dia para descontar day trade em ACAO
+    acao_buys_by_day: dict[tuple[str, date], Decimal] = defaultdict(lambda: Decimal(0))
+    for row in rows:
+        if (
+            row.operation == OperationType.buy
+            and normalize_type(row.asset_type) == "ACAO"
+        ):
+            acao_buys_by_day[(str(row.ticker).upper(), row.date)] += Decimal(
+                str(row.quantity or 0)
+            )
+
     totals: dict[str, Decimal] = defaultdict(lambda: Decimal(0))
     for row in rows:
+        if row.operation != OperationType.sell:
+            continue
         cls = normalize_type(row.asset_type)
         qty = Decimal(str(row.quantity or 0))
+        if cls == "ACAO":
+            key = (str(row.ticker).upper(), row.date)
+            matched_dt = min(qty, acao_buys_by_day.get(key, Decimal(0)))
+            if matched_dt > 0:
+                acao_buys_by_day[key] -= matched_dt
+                qty -= matched_dt
+        if qty <= 0:
+            continue
         price = Decimal(str(row.price or 0))
         gross = qty * price
         if (row.currency or "BRL").upper() == "USD" and row.fx_rate:
@@ -221,6 +281,16 @@ async def simulate_tax_aware_rebalance(
 
     # 4. Fase de Vendas Tributariamente Inteligentes (se allow_sales e metas > 0)
     if allow_sales and post_total > 0 and targets_sum > 0:
+        rf_tickers = [
+            str(p["ticker"])
+            for c in _WITHHOLDING_CLASSES
+            for p in positions_by_class.get(c, [])
+        ]
+        latest_rf_buy_dates = (
+            await _load_latest_buy_date_by_ticker(db, portfolio.id, rf_tickers, today)
+            if (not respect_tax_exemptions and rf_tickers)
+            else {}
+        )
         for cls in sorted(values_by_class.keys()):
             cur_val = values_by_class[cls]
             tgt_val = post_total * (norm_targets.get(cls, Decimal(0)) / Decimal("100"))
@@ -236,13 +306,19 @@ async def simulate_tax_aware_rebalance(
                 return (0 if gain_ratio <= 0 else 1, gain_ratio)
 
             cls_positions = sorted(positions_by_class.get(cls, []), key=_pos_sort_key)
-            tax_rate = _TAX_RATES.get(cls, Decimal("0.15"))
+            base_tax_rate = _TAX_RATES.get(cls, Decimal("0.15"))
             remaining_excess = excess
             loss_credit = Decimal(0)
 
             for pos in cls_positions:
                 if remaining_excess <= Decimal("1.00"):
                     break
+                if cls in _WITHHOLDING_CLASSES:
+                    buy_dt = latest_rf_buy_dates.get(str(pos["ticker"]).upper())
+                    holding_days = (today - buy_dt).days if buy_dt is not None else None
+                    tax_rate = _regressive_fixed_income_rate(holding_days)
+                else:
+                    tax_rate = base_tax_rate
                 pos_val = Decimal(str(pos.get("current_value") or 0))
                 pos_inv = Decimal(str(pos.get("invested_value") or 0))
                 if pos_val <= 0:

@@ -10,6 +10,7 @@ import pytest
 
 from app.core.access_context import PortfolioAccessContext
 from app.core.clock import FrozenClock
+from app.models.transaction import OperationType
 from app.services.tax_rebalance_service import (
     READ_PORTFOLIO_REBALANCE,
     simulate_tax_aware_rebalance,
@@ -98,6 +99,9 @@ async def test_tax_aware_rebalance_respects_20k_acao_exemption_and_avoids_fii_ta
     tx_res = MagicMock()
     tx_res.all.return_value = [
         SimpleNamespace(
+            ticker="VALE3",
+            date=date(2026, 6, 5),
+            operation=OperationType.sell,
             asset_type="ACAO",
             quantity=100,
             price=50.0,
