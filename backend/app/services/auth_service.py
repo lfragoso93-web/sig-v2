@@ -530,14 +530,26 @@ async def reset_password(
             detail=str(exc),
         ) from exc
 
+    user_id_int = user.id
+    user_email = user.email
+    user_name = user.name or user.email
     new_hashed_password = await hash_password_async(new_password)
-    revoked_ts = await revoke_user_sessions(user.id)
     await db.execute(
         update(User)
-        .where(User.id == user.id)
-        .values(hashed_password=new_hashed_password, tokens_valid_after=revoked_ts)
+        .where(User.id == user_id_int)
+        .values(hashed_password=new_hashed_password)
     )
-    await db.flush()
+    # Commita primeiro a nova senha para fechar a janela em que um login
+    # concorrente ainda validaria a senha antiga antes do cutoff de revogacao.
+    await db.commit()
+
+    revoked_ts = await revoke_user_sessions(user_id_int)
+    await db.execute(
+        update(User)
+        .where(User.id == user_id_int)
+        .values(tokens_valid_after=revoked_ts)
+    )
+    await db.commit()
 
     if jti and "exp" in payload:
         await blacklist_token(jti, float(payload["exp"]))
@@ -545,10 +557,10 @@ async def reset_password(
     try:
         await AuditLogService.log_action(
             db=db,
-            user_id=user.id,
+            user_id=user_id_int,
             action="UPDATE",
             resource_type="UserPassword",
-            resource_id=user.id,
+            resource_id=user_id_int,
             new_values={"origin": "recuperacao_por_link_email"},
             ip_address=ip_address,
             user_agent=user_agent,
@@ -557,19 +569,19 @@ async def reset_password(
     except Exception as exc:
         logger.warning(
             "Falha ao registrar audit_log de reset de senha id=%s: %s",
-            user.id,
+            user_id_int,
             sanitize_log_value(exc),
         )
 
     try:
         await send_password_changed_email(
-            user.email,
-            user.name or user.email,
+            user_email,
+            user_name,
             origin="recuperação por link de e-mail",
         )
     except Exception as exc:
         logger.warning(
             "Falha ao enviar aviso de senha redefinida id=%s: %s",
-            user.id,
+            user_id_int,
             sanitize_log_value(exc),
         )

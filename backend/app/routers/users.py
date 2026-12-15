@@ -1,5 +1,6 @@
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.auth import get_current_user
@@ -71,13 +72,25 @@ async def change_my_password(
     except Exception as exc:
         logger.warning("Falha ao registrar audit_log de senha alterada: %s", exc)
 
-    revoked_ts = await revoke_user_sessions(current_user.id)
-    current_user.tokens_valid_after = revoked_ts
+    user_id = current_user.id
+    user_email = current_user.email
+    user_name = current_user.name or current_user.email
+
+    # Commita primeiro a nova senha para impedir que logins concorrentes ainda
+    # validem a senha antiga antes do cutoff de revogacao.
+    await db.commit()
+
+    revoked_ts = await revoke_user_sessions(user_id)
+    await db.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(tokens_valid_after=revoked_ts)
+    )
     await db.commit()
     try:
         await send_password_changed_email(
-            current_user.email,
-            current_user.name or current_user.email,
+            user_email,
+            user_name,
             origin="alteração nas configurações da conta",
         )
     except Exception as exc:
