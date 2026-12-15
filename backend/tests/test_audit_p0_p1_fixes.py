@@ -26,7 +26,7 @@ def test_oci_compose_migration_target_matches_perf_indexes_head() -> None:
     compose = (Path(__file__).resolve().parents[2] / "docker-compose.oci.yml").read_text(
         encoding="utf-8"
     )
-    assert 'RUNTIME_MIGRATION_TARGET: "20261114_perf_query_indexes"' in compose
+    assert 'RUNTIME_MIGRATION_TARGET: "20261215_user_tokens_valid_after"' in compose
 
 
 def test_expensive_endpoints_have_rate_limit_decorators() -> None:

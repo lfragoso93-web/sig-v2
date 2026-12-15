@@ -71,8 +71,9 @@ async def change_my_password(
     except Exception as exc:
         logger.warning("Falha ao registrar audit_log de senha alterada: %s", exc)
 
+    revoked_ts = await revoke_user_sessions(current_user.id)
+    current_user.tokens_valid_after = revoked_ts
     await db.commit()
-    await revoke_user_sessions(current_user.id)
     try:
         await send_password_changed_email(
             current_user.email,

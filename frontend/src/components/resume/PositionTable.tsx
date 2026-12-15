@@ -57,7 +57,7 @@ export function investedValueOf(p: PositionGroup['positions'][number]): number {
 function getGroupQuoteTimestamp(group: PositionGroup): string | null {
   const timestamps: number[] = []
   for (const p of group.positions) {
-    const ts = (p as any).quote_updated_at
+    const ts = (p as { quote_updated_at?: string | number | null }).quote_updated_at
     if (!ts) continue
     const ms = typeof ts === 'number' ? ts * 1000 : Date.parse(ts)
     if (!isNaN(ms)) timestamps.push(ms)
@@ -638,12 +638,14 @@ function ClassTable({ group, portfolioId, onAssetClick }: { group: PositionGroup
               </colgroup>
               <thead>
                 <tr style={{ borderBottom: '1px solid oklch(from var(--color-text) l c h / 0.06)' }}>
-                  {COLS.map(col => (
-                    <th key={col.key} style={{ padding: '0.5rem 1rem', textAlign: col.align as any, fontWeight: 500, fontSize: '0.68rem', letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
-                      {(col as any).info ? (
+                  {COLS.map(col => {
+                    const colInfo = 'info' in col && typeof col.info === 'string' ? col.info : undefined
+                    return (
+                    <th key={col.key} style={{ padding: '0.5rem 1rem', textAlign: col.align as 'left' | 'right' | 'center', fontWeight: 500, fontSize: '0.68rem', letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
+                      {colInfo ? (
                         <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 3 }}>
                           {col.label}
-                          <span title={(col as any).info} style={{ cursor: 'help', display: 'inline-flex', alignItems: 'center' }}>
+                          <span title={colInfo} style={{ cursor: 'help', display: 'inline-flex', alignItems: 'center' }}>
                             <svg xmlns="http://www.w3.org/2000/svg" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={cellFaint}>
                               <circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" />
                             </svg>
@@ -651,7 +653,8 @@ function ClassTable({ group, portfolioId, onAssetClick }: { group: PositionGroup
                         </span>
                       ) : col.label}
                     </th>
-                  ))}
+                    )
+                  })}
                 </tr>
               </thead>
               <tbody>

@@ -114,7 +114,7 @@ function normalizeTreasurySearch(value: string | null | undefined) {
 }
 
 function treasuryIdentity(item: TreasuryItem) {
-  return normalizeTreasurySearch((item as any).slug || item.ticker || item.name)
+  return normalizeTreasurySearch(item.slug || item.ticker || item.name)
 }
 
 function matchesTreasuryItem(item: TreasuryItem, value: string) {
@@ -124,7 +124,7 @@ function matchesTreasuryItem(item: TreasuryItem, value: string) {
     item.name,
     item.ticker,
     item.slug,
-    (item as any).slug || item.ticker,
+    item.slug || item.ticker,
   ].some(candidate => normalizeTreasurySearch(candidate) === normalized)
 }
 
@@ -289,7 +289,12 @@ function extractErrorMessage(err: unknown): string {
   const detail = e?.response?.data?.detail
   if (typeof detail === 'string') return detail
   if (Array.isArray(detail)) {
-    return detail.map((d: any) => d?.msg ?? JSON.stringify(d)).join('; ')
+    return detail
+      .map((d: unknown) => {
+        const msg = (d as { msg?: unknown })?.msg
+        return typeof msg === 'string' ? msg : JSON.stringify(d)
+      })
+      .join('; ')
   }
   if (e?.response?.status === 422)
     return 'Dados inválidos. Verifique o ticker, tipo de ativo e a data.'
@@ -576,7 +581,7 @@ export default function AddTransactionModal({ onClose }: Props) {
 
   function applyTDSuggestion(item: TreasuryItem) {
     setTicker(item.name); setAssetName(item.name)
-    setActiveSlug((item as any).slug || item.ticker)
+    setActiveSlug(item.slug || item.ticker)
     if (item.indexer) setIndexer(item.indexer)
     if (item.rate != null) setRate(String(item.rate))
     if (item.maturity_date) setMaturity(item.maturity_date.slice(0, 10))

@@ -531,16 +531,16 @@ async def reset_password(
         ) from exc
 
     new_hashed_password = await hash_password_async(new_password)
+    revoked_ts = await revoke_user_sessions(user.id)
     await db.execute(
         update(User)
         .where(User.id == user.id)
-        .values(hashed_password=new_hashed_password)
+        .values(hashed_password=new_hashed_password, tokens_valid_after=revoked_ts)
     )
     await db.flush()
 
     if jti and "exp" in payload:
         await blacklist_token(jti, float(payload["exp"]))
-    await revoke_user_sessions(user.id)
 
     try:
         await AuditLogService.log_action(

@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 import enum
-from sqlalchemy import Boolean, Enum as SAEnum, String
+from sqlalchemy import Boolean, Enum as SAEnum, Float, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 from app.models.base import TimestampMixin
@@ -51,6 +51,11 @@ class User(Base, TimestampMixin):
     )
     totp_backup_codes: Mapped[str | None] = mapped_column(
         String(1000), nullable=True
+    )
+
+    # Revogacao duravel de sessoes em banco (epoch float, fallback ao Redis)
+    tokens_valid_after: Mapped[float | None] = mapped_column(
+        Float, nullable=True
     )
 
     # Relacionamentos ORM declarados

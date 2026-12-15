@@ -15,6 +15,7 @@ from app.core.security import (
 from app.core.token_blacklist import (
     blacklist_token,
     is_blacklisted,
+    is_token_revoked_by_cutoff,
     is_user_session_revoked,
 )
 from app.models.user import User
@@ -168,6 +169,11 @@ async def refresh(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Usuario nao encontrado ou inativo.",
+        )
+    if is_token_revoked_by_cutoff(payload, getattr(user, "tokens_valid_after", None)):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sessao revogada por alteracao de senha. Faca login novamente.",
         )
 
     new_access = create_access_token(subject=payload["sub"])

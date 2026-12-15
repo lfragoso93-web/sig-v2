@@ -3,7 +3,11 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import decode_token
-from app.core.token_blacklist import is_blacklisted, is_user_session_revoked
+from app.core.token_blacklist import (
+    is_blacklisted,
+    is_token_revoked_by_cutoff,
+    is_user_session_revoked,
+)
 from app.models.user import User
 from sqlalchemy import select
 
@@ -50,5 +54,7 @@ async def get_current_user(
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user or not user.is_active:
+        raise credentials_exception
+    if is_token_revoked_by_cutoff(payload, getattr(user, "tokens_valid_after", None)):
         raise credentials_exception
     return user
