@@ -28,7 +28,7 @@ services:
       APP_DEBUG: "false"
       PYTHONDONTWRITEBYTECODE: "1"
       HOME: /tmp
-      RUNTIME_MIGRATION_TARGET: "20261114_perf_query_indexes"
+      RUNTIME_MIGRATION_TARGET: "20261215_user_tokens_valid_after"
     security_opt:
       - no-new-privileges:true
     cap_drop:

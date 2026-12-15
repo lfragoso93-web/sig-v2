@@ -116,7 +116,7 @@ frontend/
 ### 3.9 Padronização de Cache (`TanStack Query`), Tipagem Estrita e Acessibilidade (`Modal.tsx`)
 - Todos os hooks de consulta de mercado e carteira — incluindo `useTreasury`, `useTreasuryPrice`, `useTesouroSearch`, `useTickerQuote` e `useTickerSuggest` (com `useDebouncedValue` e cancelamento via `AbortSignal`) — operam padronizados sobre `@tanstack/react-query`.
 - O componente base `Modal.tsx` implementa *focus trap* (`Tab`/`Shift+Tab`), tecla `Escape` e restauração automática de foco ao fechar (`Modal.test.tsx`).
-- Eliminados usos explícitos de `any` e temporizadores globais em `window` nos painéis administrativos (`AdminPanel`, `BackupPanel`, `ProviderConfigPanel`, `BootstrapPanel`), gráficos (`RentabilidadeChart`, `TransactionsBarChart`) e `MetasPage`, padronizando o tratamento de erros via `getApiErrorMessage`.
+- Eliminados 100% dos usos explícitos de `any` em código de produção e temporizadores globais em `window` nos painéis administrativos (`AdminPanel`, `BackupPanel`, `ProviderConfigPanel`, `BootstrapPanel`, `AuditLogsPanel`), gráficos (`RentabilidadeChart`, `TransactionsBarChart`), tabelas (`PositionTable`), `AddTransactionModal` e `MetasPage`, padronizando o tratamento de erros via `getApiErrorMessage`.
 
 ---
 

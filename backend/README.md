@@ -204,6 +204,10 @@ cd backend
 
 ## 8. Governanca de Branches e Modelo de Release
 
+### Onda 4 de Melhorias Técnicas (Revogação Durável de Sessão em DB) - 15/12/2026
+
+Adicionada a coluna `users.tokens_valid_after` (revisão Alembic `20261215_user_tokens_valid_after`, `RUNTIME_MIGRATION_TARGET` alinhado em `docker-compose.oci.yml`), gravada automaticamente em alterações/redefinições de senha (`users.py`, `auth_service.py`) e validada em `deps.py` e `auth.py` via `is_token_revoked_by_cutoff`, garantindo revogação de sessão resistente a evicção ou restart do Redis. Cobertura adicionada em `tests/test_audit_wave4_improvements.py`.
+
 ### Onda 3 de Melhorias Técnicas (Resiliência HTTP, Telemetria LLM em Redis e Tuning Postgres) - 15/12/2026
 
 Conectado `resilient_get` (`app/integrations/http_resilience.py`) aos clientes `bcb_sgs.py`, `tesouro_transparente.py` e `b3_cotahist.py`; persistida a telemetria de `LlmSynthesisClient` no Redis (`sgi:llm:telemetry:v1`, com `get_telemetry_snapshot_async()` e fallback em memória); e ajustado o tuning do PostgreSQL em `docker-compose.yml` (`shared_buffers=256MB`, `work_mem=8MB`). Cobertura adicionada em `tests/test_audit_wave3_improvements.py`.

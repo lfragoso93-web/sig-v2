@@ -112,6 +112,19 @@ async def revoke_user_sessions(user_id: int) -> float:
     return revoked_ts
 
 
+def is_token_revoked_by_cutoff(
+    payload: Dict[str, Any],
+    cutoff_ts: float | None,
+) -> bool:
+    """Compara o iat/iat_ts do token com um timestamp duravel de revogacao (ex: users.tokens_valid_after)."""
+    if cutoff_ts is None:
+        return False
+    token_ts = payload.get("iat_ts")
+    if token_ts is None:
+        token_ts = payload.get("iat", 0.0)
+    return float(token_ts) <= float(cutoff_ts)
+
+
 async def is_user_session_revoked(
     user_id: int, payload: Dict[str, Any]
 ) -> bool:
@@ -134,13 +147,7 @@ async def is_user_session_revoked(
         if mem_ts is not None:
             revoked_ts = max(revoked_ts or 0.0, mem_ts)
 
-    if revoked_ts is None:
-        return False
-
-    token_ts = payload.get("iat_ts")
-    if token_ts is None:
-        token_ts = payload.get("iat", 0.0)
-    return float(token_ts) <= revoked_ts
+    return is_token_revoked_by_cutoff(payload, revoked_ts)
 
 
 async def blacklist_size() -> int:

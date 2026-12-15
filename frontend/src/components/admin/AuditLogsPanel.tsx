@@ -172,7 +172,7 @@ export default function AuditLogsPanel() {
     queryFn: () => auditService.getAuditStats(),
   })
 
-  const handleFilterChange = useCallback((key: string, value: any) => {
+  const handleFilterChange = useCallback((key: string, value: string | number | null) => {
     setFilters(prev => ({ ...prev, [key]: value || null }))
     setPage(1)
   }, [])
