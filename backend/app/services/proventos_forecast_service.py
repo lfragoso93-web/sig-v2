@@ -113,6 +113,9 @@ async def get_calendar_and_forecast(
     entitlements = await load_portfolio_dividend_entitlements(db, portfolio.id)
     upcoming_events: list[dict] = []
     confirmed_by_ym: dict[tuple[int, int], Decimal] = defaultdict(lambda: Decimal(0))
+    confirmed_by_ym_ticker: dict[tuple[int, int], dict[str, Decimal]] = defaultdict(
+        lambda: defaultdict(lambda: Decimal(0))
+    )
     confirmed_count_by_ym: dict[tuple[int, int], int] = defaultdict(int)
     confirmed_tickers_by_ym: dict[tuple[int, int], set[str]] = defaultdict(set)
     paid_current_month_tickers: set[str] = set()
@@ -179,6 +182,7 @@ async def get_calendar_and_forecast(
         if payment_date is not None:
             ym = (payment_date.year, payment_date.month)
             confirmed_by_ym[ym] += net_amount
+            confirmed_by_ym_ticker[ym][ticker_up] += net_amount
             confirmed_count_by_ym[ym] += 1
             confirmed_tickers_by_ym[ym].add(ticker_up)
 
@@ -279,12 +283,15 @@ async def get_calendar_and_forecast(
     month_cursor = date(today.year, today.month, 1)
     forecast_months: list[dict] = []
     total_estimated_sum = Decimal(0)
+    reconciled_by_ticker: dict[str, Decimal] = defaultdict(lambda: Decimal(0))
 
     for offset in range(months_ahead):
         target_month_date = month_cursor + relativedelta(months=offset)
         ym = (target_month_date.year, target_month_date.month)
         confirmed_net = confirmed_by_ym.get(ym, Decimal(0))
         confirmed_tickers = confirmed_tickers_by_ym.get(ym, set())
+        for ticker_up, amt in confirmed_by_ym_ticker.get(ym, {}).items():
+            reconciled_by_ticker[ticker_up] += amt
 
         projected_net = Decimal(0)
         is_current_month = offset == 0
@@ -297,7 +304,9 @@ async def get_calendar_and_forecast(
                 target_month_date.month, Decimal(0)
             )
             if unit_in_month > 0:
-                projected_net += qty * unit_in_month
+                ticker_projected = qty * unit_in_month
+                projected_net += ticker_projected
+                reconciled_by_ticker[ticker_up] += ticker_projected
 
         month_total = confirmed_net + projected_net
         total_estimated_sum += month_total
@@ -313,22 +322,23 @@ async def get_calendar_and_forecast(
             }
         )
 
-    # 4. Ranking de ativos pagadores projetados (12 meses)
+    # 4. Ranking de ativos pagadores projetados reconciliado com a grade mensal
     by_asset: list[dict] = []
     covered_positions_count = 0
+    months_divisor = Decimal(months_ahead) if months_ahead > 0 else Decimal(12)
     for ticker_up, (qty, norm_type) in eligible_tickers.items():
         month_map = per_unit_by_ticker_month.get(ticker_up, {})
         trailing_per_unit = sum(month_map.values(), Decimal(0))
         confirmed_ticker_net = confirmed_by_ticker.get(ticker_up, Decimal(0))
         if trailing_per_unit > 0:
             covered_positions_count += 1
-        elif confirmed_ticker_net <= 0:
+
+        reconciled_total = reconciled_by_ticker.get(ticker_up, Decimal(0))
+        if reconciled_total <= 0 and confirmed_ticker_net <= 0:
             continue
 
         projected_annual = (
-            qty * trailing_per_unit
-            if trailing_per_unit > 0
-            else confirmed_ticker_net
+            reconciled_total if reconciled_total > 0 else confirmed_ticker_net
         )
         by_asset.append(
             {
@@ -337,7 +347,7 @@ async def get_calendar_and_forecast(
                 "current_quantity": float(qty),
                 "trailing_12m_net_per_unit": round(float(trailing_per_unit), 4),
                 "projected_annual_net": _round_money(projected_annual),
-                "projected_monthly_avg": _round_money(projected_annual / Decimal(12)),
+                "projected_monthly_avg": _round_money(projected_annual / months_divisor),
                 "confirmed_upcoming_net": _round_money(confirmed_ticker_net),
                 "payment_months": sorted(month_map.keys()),
             }

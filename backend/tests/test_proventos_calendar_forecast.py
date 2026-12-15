@@ -215,7 +215,8 @@ async def test_calendar_and_forecast_combines_confirmed_and_projected_without_do
     assert data["by_asset"][0]["ticker"] == "BBAS3"
     assert data["by_asset"][0]["projected_annual_net"] == 42.5
     assert data["by_asset"][1]["ticker"] == "MXRF11"
-    assert data["by_asset"][1]["projected_annual_net"] == 20.0
+    # MXRF11 reconciliado: 12.0 confirmado em Jun + 10.0 projetado em Jul = 22.0
+    assert data["by_asset"][1]["projected_annual_net"] == 22.0
 
 
 @pytest.mark.asyncio
