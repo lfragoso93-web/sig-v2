@@ -5,7 +5,7 @@ Router IRPF — endpoints finos que delegam toda logica aos servicos de IRPF.
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from sqlalchemy import extract, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.access_context import PortfolioAccessContext
 from app.core.database import get_db
 from app.core.deps import get_current_user
+from app.core.limiter import limiter
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.schemas.irpf import (
@@ -192,7 +193,9 @@ async def get_canonical_irpf_income(
 
 
 @router.get("/{portfolio_id}/irpf/{year}/pdf")
+@limiter.limit("15/minute")
 async def download_irpf_pdf(
+    request: Request,
     portfolio_id: int,
     year: int,
     db: DbSession,
@@ -217,7 +220,9 @@ async def download_irpf_pdf(
 
 
 @router.get("/{portfolio_id}/irpf/{year}/csv")
+@limiter.limit("15/minute")
 async def download_irpf_csv(
+    request: Request,
     portfolio_id: int,
     year: int,
     db: DbSession,
