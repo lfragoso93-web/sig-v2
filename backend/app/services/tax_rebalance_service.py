@@ -336,6 +336,7 @@ async def simulate_tax_aware_rebalance(
             if positions_by_class.get("RENDA_FIXA")
             else set()
         )
+        skipped_same_day_tickers: list[str] = []
         for cls in sorted(values_by_class.keys()):
             cur_val = values_by_class[cls]
             tgt_val = post_total * (norm_targets.get(cls, Decimal(0)) / Decimal("100"))
@@ -381,18 +382,16 @@ async def simulate_tax_aware_rebalance(
                     cls in _DAY_TRADE_CLASSES
                     and (cls, str(pos["ticker"]).upper()) in today_dt_buys
                 )
+                if is_same_day_dt:
+                    skipped_same_day_tickers.append(str(pos["ticker"]).upper())
+                    continue
 
                 # Caso A: Prejuizo latente -> venda com IR zero (tax-loss harvesting)
                 # Observacao legal: vendas com prejuizo ainda consomem o volume bruto mensal;
                 # se ja houve vendas no mes e respect_tax_exemptions=True, limita ao teto
                 # restante para nao descaracterizar isencao de lucros ja realizados no mes.
                 if gain_ratio <= 0:
-                    if (
-                        respect_tax_exemptions
-                        and cls == "ACAO"
-                        and acao_used > 0
-                        and not is_same_day_dt
-                    ):
+                    if respect_tax_exemptions and cls == "ACAO" and acao_used > 0:
                         sell_amt = min(sell_cap, acao_remaining)
                     elif respect_tax_exemptions and cls == "CRIPTO" and cripto_used > 0:
                         sell_amt = min(sell_cap, cripto_remaining)
@@ -402,14 +401,14 @@ async def simulate_tax_aware_rebalance(
                         continue
                     est_gain = sell_amt * gain_ratio
                     est_tax = Decimal(0)
-                    if cls not in _WITHHOLDING_CLASSES and not is_same_day_dt:
+                    if cls not in _WITHHOLDING_CLASSES:
                         loss_credit += abs(est_gain)
                     tax_status = "PREJUIZO_ZERO_IR"
                     reason = (
                         "Posição com prejuízo latente: venda sem IR (gera crédito "
                         "compensável em lucros futuros)."
                     )
-                    if cls == "ACAO" and not is_same_day_dt:
+                    if cls == "ACAO":
                         acao_sales_suggested += sell_amt
                         acao_remaining = max(Decimal(0), acao_remaining - sell_amt)
                     elif cls == "CRIPTO":
@@ -429,11 +428,7 @@ async def simulate_tax_aware_rebalance(
                         )
                     else:
                         # Caso B: Lucro latente -> verifica franquia mensal e compensacao
-                        is_same_day_acao = is_same_day_dt
-                        effective_rate = (
-                            Decimal("0.20") if is_same_day_acao else tax_rate
-                        )
-                        is_exempt_class = cls in {"ACAO", "CRIPTO"} and not is_same_day_acao
+                        is_exempt_class = cls in {"ACAO", "CRIPTO"}
                         exempt_headroom = (
                             acao_remaining
                             if cls == "ACAO"
@@ -445,16 +440,14 @@ async def simulate_tax_aware_rebalance(
                             and (respect_tax_exemptions or sell_cap <= exempt_headroom)
                         )
                         max_loss_offset_sell = (
-                            (loss_credit / gain_ratio)
-                            if (loss_credit > 0 and not is_same_day_acao)
-                            else Decimal(0)
+                            (loss_credit / gain_ratio) if loss_credit > 0 else Decimal(0)
                         )
 
                         if fits_exemption:
                             sell_amt = min(sell_cap, exempt_headroom)
                             est_gain = sell_amt * gain_ratio
                             est_tax = Decimal(0)
-                            estimated_tax_saved += est_gain * effective_rate
+                            estimated_tax_saved += est_gain * tax_rate
                             if cls == "ACAO":
                                 acao_remaining -= sell_amt
                                 acao_sales_suggested += sell_amt
@@ -470,7 +463,7 @@ async def simulate_tax_aware_rebalance(
                             est_gain = sell_amt * gain_ratio
                             loss_credit = max(Decimal(0), loss_credit - est_gain)
                             est_tax = Decimal(0)
-                            estimated_tax_saved += est_gain * effective_rate
+                            estimated_tax_saved += est_gain * tax_rate
                             if cls == "ACAO":
                                 acao_sales_suggested += sell_amt
                                 acao_remaining = max(Decimal(0), acao_remaining - sell_amt)
@@ -488,17 +481,13 @@ async def simulate_tax_aware_rebalance(
                         else:
                             sell_amt = sell_cap
                             est_gain = sell_amt * gain_ratio
-                            offset_used = (
-                                Decimal(0)
-                                if is_same_day_acao
-                                else min(est_gain, loss_credit)
-                            )
+                            offset_used = min(est_gain, loss_credit)
                             loss_credit = max(Decimal(0), loss_credit - offset_used)
                             taxable_gain = max(Decimal(0), est_gain - offset_used)
-                            est_tax = taxable_gain * effective_rate
+                            est_tax = taxable_gain * tax_rate
                             if offset_used > 0:
-                                estimated_tax_saved += offset_used * effective_rate
-                            if cls == "ACAO" and not is_same_day_acao:
+                                estimated_tax_saved += offset_used * tax_rate
+                            if cls == "ACAO":
                                 acao_sales_suggested += sell_amt
                                 acao_remaining = max(Decimal(0), acao_remaining - sell_amt)
                             elif cls == "CRIPTO":
@@ -513,13 +502,11 @@ async def simulate_tax_aware_rebalance(
                             else:
                                 tax_status = (
                                     "TRIBUTAVEL_20"
-                                    if effective_rate >= Decimal("0.20")
+                                    if tax_rate >= Decimal("0.20")
                                     else "TRIBUTAVEL_15"
                                 )
                                 reason = (
-                                    "Venda no mesmo dia da compra (Day Trade: 20% sem isenção)."
-                                    if is_same_day_acao
-                                    else f"Venda tributável ({int(effective_rate * 100)}% sobre ganho líquido "
+                                    f"Venda tributável ({int(tax_rate * 100)}% sobre ganho líquido "
                                     "após compensação) habilitada fora da faixa de isenção."
                                 )
 
@@ -548,6 +535,13 @@ async def simulate_tax_aware_rebalance(
                         "reason": reason,
                     }
                 )
+
+        if skipped_same_day_tickers:
+            warnings.append(
+                "Ativos com compra registrada hoje foram preservados de venda na "
+                "simulação para evitar caracterização de Day Trade (20% sem isenção): "
+                + ", ".join(sorted(set(skipped_same_day_tickers)))
+            )
 
         # Reconciliacao final da franquia mensal: se o total vendido no mes em ACAO (>20k)
         # ou CRIPTO (>35k) ultrapassar o teto, TODAS as vendas com lucro da classe perdem isencao.
