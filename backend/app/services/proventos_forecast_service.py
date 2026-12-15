@@ -114,10 +114,6 @@ async def get_calendar_and_forecast(
     confirmed_by_ticker: dict[str, Decimal] = defaultdict(lambda: Decimal(0))
 
     for item in entitlements:
-        if item.entitlement.reason is not EntitlementReason.ELIGIBLE:
-            continue
-        if item.entitlement.currency != "BRL" or item.entitlement.net_amount <= 0:
-            continue
         if (
             normalized_filter is not None
             and normalize_asset_type(item.asset_type) != normalized_filter
@@ -125,6 +121,22 @@ async def get_calendar_and_forecast(
             continue
 
         payment_date = item.event.payment_date
+        if (
+            item.entitlement.reason is EntitlementReason.NO_POSITION
+            and payment_date is not None
+            and payment_date > today
+            and _enum_text(item.event.event_type) in CASH_EVENT_TYPES
+        ):
+            confirmed_tickers_by_ym[(payment_date.year, payment_date.month)].add(
+                item.ticker.upper()
+            )
+            continue
+
+        if item.entitlement.reason is not EntitlementReason.ELIGIBLE:
+            continue
+        if item.entitlement.currency != "BRL" or item.entitlement.net_amount <= 0:
+            continue
+
         if (
             payment_date is not None
             and payment_date <= today
