@@ -14,6 +14,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 import io
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import select
@@ -236,13 +237,20 @@ async def build_monthly_report_data(
     div_gross_total = Decimal(0)
     div_net_total = Decimal(0)
     div_tax_total = Decimal(0)
+    unavailable_fx_count = 0
+    unavailable_fx_currencies: set[str] = set()
     for item in entitlements:
         if item.entitlement.reason is not EntitlementReason.ELIGIBLE:
             continue
-        if item.entitlement.currency != "BRL" or item.entitlement.net_amount <= 0:
-            continue
         pay_dt = item.event.payment_date
         if pay_dt is None or pay_dt < month_start or pay_dt > effective_end:
+            continue
+        if item.entitlement.net_amount <= 0:
+            continue
+        currency = (item.entitlement.currency or "BRL").upper()
+        if currency != "BRL":
+            unavailable_fx_count += 1
+            unavailable_fx_currencies.add(currency)
             continue
         gross = Decimal(item.entitlement.gross_amount)
         net = Decimal(item.entitlement.net_amount)
@@ -268,7 +276,7 @@ async def build_monthly_report_data(
     # 5. Resumo fiscal mensal (Vendas & DARF)
     capital_gains = await build_canonical_capital_gains(db, portfolio.id, year)
     fiscal_month = next(
-        (m for m in capital_gains.months if m.mes == month),
+        (m for m in capital_gains.months if str(m.mes) == month_key),
         None,
     )
     fiscal = {
@@ -309,6 +317,8 @@ async def build_monthly_report_data(
             "total_net": _round_money(div_net_total),
             "total_tax": _round_money(div_tax_total),
             "count": len(month_dividends),
+            "unavailable_fx_count": unavailable_fx_count,
+            "unavailable_fx_currencies": sorted(unavailable_fx_currencies),
             "items": month_dividends,
         },
         "fiscal": fiscal,
@@ -389,7 +399,7 @@ def render_monthly_report_pdf(data: dict[str, Any]) -> bytes:
             ],
             [
                 Paragraph(
-                    f"Carteira: <b>{data['portfolio_name']}</b> &nbsp;|&nbsp; "
+                    f"Carteira: <b>{xml_escape(str(data['portfolio_name']))}</b> &nbsp;|&nbsp; "
                     f"Emissão: {_fmt_date(data['generated_at'])} &nbsp;|&nbsp; "
                     f"Fonte: Dados Canônicos DB-First",
                     subtitle_style,
@@ -548,10 +558,20 @@ def render_monthly_report_pdf(data: dict[str, Any]) -> bytes:
             f"Total Líquido: <b>{_fmt_brl(divs['total_net'])}</b> &nbsp;|&nbsp; "
             f"Total Bruto: {_fmt_brl(divs['total_gross'])} &nbsp;|&nbsp; "
             f"IR Retido (JCP): {_fmt_brl(divs['total_tax'])} &nbsp;|&nbsp; "
-            f"Eventos: {divs['count']}",
+            f"Eventos (BRL): {divs['count']}",
             body_style,
         )
     )
+    if divs.get("unavailable_fx_count", 0) > 0:
+        fx_list = ", ".join(divs.get("unavailable_fx_currencies", []))
+        elements.append(
+            Paragraph(
+                f"Cobertura cambial parcial: {divs['unavailable_fx_count']} provento(s) "
+                f"em moeda estrangeira ({fx_list}) sem taxa PTAX consolidada não foram "
+                f"somados aos totais em BRL.",
+                body_style,
+            )
+        )
     elements.append(Spacer(1, 0.2 * cm))
     if divs["items"]:
         div_rows = [["Pagamento", "Ativo", "Tipo", "Qtd", "Valor/Cota", "Líquido"]]

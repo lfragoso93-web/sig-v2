@@ -124,7 +124,7 @@ async def test_build_and_render_monthly_report_pdf(
     )
 
     fiscal_month = SimpleNamespace(
-        mes=6,
+        mes="2026-06",
         total_vendas=Decimal("15000.00"),
         lucro_swing_trade=Decimal("1200.00"),
         lucro_day_trade=Decimal("0.00"),
