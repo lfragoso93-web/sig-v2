@@ -25,6 +25,11 @@ from app.services.monthly_report_pdf_service import (
     build_monthly_report_data,
     render_monthly_report_pdf,
 )
+from app.schemas.rebalance import TaxRebalanceRequest, TaxRebalanceResponse
+from app.services.tax_rebalance_service import (
+    READ_PORTFOLIO_REBALANCE,
+    simulate_tax_aware_rebalance,
+)
 from app.schemas.asset_portfolio_insight import AssetPortfolioInsightResponse
 from app.schemas.portfolio import (
     ClassTargetWithCurrent,
@@ -588,4 +593,33 @@ async def download_monthly_report_pdf(
                 f'attachment; filename="extrato_mensal_{year}_{month:02d}_{portfolio_id}.pdf"'
             )
         },
+    )
+
+
+@router.post(
+    "/{portfolio_id}/rebalance/simulate",
+    response_model=TaxRebalanceResponse,
+    tags=["rebalance", "metas"],
+)
+@limiter.limit("30/minute")
+async def simulate_portfolio_tax_rebalance(
+    request: Request,
+    portfolio_id: int,
+    payload: TaxRebalanceRequest,
+    db: AsyncSession = Depends(get_read_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Simula plano de rebalanceamento tributariamente inteligente em memoria."""
+    access = PortfolioAccessContext.for_user(
+        user_id=current_user.id,
+        portfolio_id=portfolio_id,
+        permissions=frozenset({READ_PORTFOLIO_REBALANCE}),
+    )
+    return await simulate_tax_aware_rebalance(
+        db,
+        access,
+        contribution_amount=payload.contribution_amount,
+        allow_sales=payload.allow_sales,
+        respect_tax_exemptions=payload.respect_tax_exemptions,
+        target_overrides=payload.target_overrides,
     )

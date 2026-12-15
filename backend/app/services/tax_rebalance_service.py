@@ -1,0 +1,449 @@
+"""Simulador de Rebalanceamento Tributariamente Inteligente (100% DB-first).
+
+Calcula um plano de aportes e/ou vendas para aproximar a carteira da alocacao-alvo
+minimando o Imposto de Renda estimado:
+1. Prioriza vendas com prejuizo latente (IR = R$ 0,00 / tax-loss harvesting).
+2. Aproveita a margem mensal restante de isencao para Acoes BR (R$ 20.000/mes)
+   e Criptomoedas (R$ 35.000/mes), descontando vendas ja realizadas no mes atual.
+3. Quando ``respect_tax_exemptions=True``, bloqueia vendas tributaveis com lucro
+   (FIIs 20%, ETFs/BDRs/Exterior 15%, ou Acoes/Cripto acima da franquia mensal).
+4. Aloca o aporte + caixa gerado pelas vendas proporcionalmente nas classes
+   subalocadas para reduzir o desvio total de alocacao.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.access_context import PortfolioAccessContext
+from app.core.asset_types import asset_type_label
+from app.core.clock import SYSTEM_CLOCK, Clock
+from app.models.transaction import Transaction
+from app.repositories.portfolio_access_repository import get_accessible_portfolio
+from app.services.class_target_service import get_targets_map
+from app.services.portfolio_positions_access_service import (
+    READ_PORTFOLIO_POSITIONS,
+    get_authorized_canonical_positions,
+)
+from app.services.portfolio_service import normalize_type
+
+READ_PORTFOLIO_REBALANCE = "read:portfolio_rebalance"
+
+_MONEY_STEP = Decimal("0.01")
+_ACAO_MONTHLY_EXEMPTION = Decimal("20000.00")
+_CRIPTO_MONTHLY_EXEMPTION = Decimal("35000.00")
+_TAX_RATES: dict[str, Decimal] = {
+    "ACAO": Decimal("0.15"),
+    "CRIPTO": Decimal("0.15"),
+    "ETF_NACIONAL": Decimal("0.15"),
+    "BDR": Decimal("0.15"),
+    "STOCK": Decimal("0.15"),
+    "ETF_INTERNACIONAL": Decimal("0.15"),
+    "FII": Decimal("0.20"),
+    "RENDA_FIXA": Decimal("0.15"),
+    "TESOURO_DIRETO": Decimal("0.15"),
+}
+
+
+def _round_money(value: Decimal | float) -> float:
+    return float(Decimal(str(value)).quantize(_MONEY_STEP, rounding=ROUND_HALF_UP))
+
+
+async def _load_current_month_sales_by_class(
+    db: AsyncSession,
+    portfolio_id: int,
+    today: date,
+) -> dict[str, Decimal]:
+    """Soma o volume bruto vendido no mes corrente por classe de ativo."""
+    month_start = today.replace(day=1)
+    stmt = (
+        select(
+            Transaction.asset_type,
+            Transaction.quantity,
+            Transaction.price,
+            Transaction.fx_rate,
+            Transaction.currency,
+        )
+        .where(Transaction.portfolio_id == portfolio_id)
+        .where(func.lower(Transaction.operation) == "sell")
+        .where(Transaction.date >= month_start)
+        .where(Transaction.date <= today)
+    )
+    rows = (await db.execute(stmt)).all()
+    totals: dict[str, Decimal] = defaultdict(lambda: Decimal(0))
+    for row in rows:
+        cls = normalize_type(row.asset_type)
+        qty = Decimal(str(row.quantity or 0))
+        price = Decimal(str(row.price or 0))
+        gross = qty * price
+        if (row.currency or "BRL").upper() == "USD" and row.fx_rate:
+            gross *= Decimal(str(row.fx_rate))
+        if gross > 0:
+            totals[cls] += gross
+    return totals
+
+
+def _compute_drift_pct(
+    values_by_class: dict[str, Decimal],
+    targets_pct: dict[str, Decimal],
+    total_value: Decimal,
+) -> float:
+    if total_value <= 0:
+        return 0.0
+    all_classes = set(values_by_class.keys()) | set(targets_pct.keys())
+    half_l1 = Decimal(0)
+    for cls in all_classes:
+        cur_pct = (values_by_class.get(cls, Decimal(0)) / total_value) * Decimal("100")
+        tgt_pct = targets_pct.get(cls, Decimal(0))
+        half_l1 += abs(cur_pct - tgt_pct)
+    return round(float(half_l1 / Decimal("2")), 2)
+
+
+async def simulate_tax_aware_rebalance(
+    db: AsyncSession,
+    access: PortfolioAccessContext,
+    *,
+    contribution_amount: float = 0.0,
+    allow_sales: bool = True,
+    respect_tax_exemptions: bool = True,
+    target_overrides: dict[str, float] | None = None,
+    clock: Clock = SYSTEM_CLOCK,
+) -> dict[str, Any]:
+    """Simula plano de rebalanceamento com eficiencia tributaria em memoria."""
+    portfolio = await get_accessible_portfolio(
+        db,
+        access,
+        required_permission=READ_PORTFOLIO_REBALANCE,
+    )
+    today = clock.today()
+    warnings: list[str] = []
+
+    positions_access = PortfolioAccessContext.for_user(
+        user_id=access.user_id,
+        portfolio_id=portfolio.id,
+        permissions=frozenset({READ_PORTFOLIO_POSITIONS}),
+    )
+    groups = await get_authorized_canonical_positions(db, positions_access)
+
+    # 1. Mapeia valor atual e posicoes individuais por classe
+    values_by_class: dict[str, Decimal] = defaultdict(lambda: Decimal(0))
+    positions_by_class: dict[str, list[Any]] = defaultdict(list)
+    unpriced_tickers: list[str] = []
+
+    for group in groups:
+        for pos in group.positions:
+            cls = normalize_type(pos.asset_type)
+            if pos.current_value is None:
+                unpriced_tickers.append(pos.ticker)
+                continue
+            val = Decimal(str(pos.current_value))
+            if val <= 0:
+                continue
+            values_by_class[cls] += val
+            positions_by_class[cls].append(pos)
+
+    if unpriced_tickers:
+        warnings.append(
+            "Ativos sem cotação disponível foram excluídos da simulação: "
+            + ", ".join(sorted(set(unpriced_tickers))[:10])
+        )
+
+    current_total = sum(values_by_class.values(), Decimal(0))
+    contribution = Decimal(str(max(0.0, contribution_amount)))
+
+    # 2. Carrega metas de alocacao (overrides ou persistidas)
+    if target_overrides is not None:
+        raw_targets = {
+            normalize_type(k): Decimal(str(v))
+            for k, v in target_overrides.items()
+            if v >= 0
+        }
+    else:
+        saved_map = await get_targets_map(db, portfolio.id)
+        raw_targets = {
+            normalize_type(k): Decimal(str(v)) for k, v in saved_map.items() if v >= 0
+        }
+
+    targets_sum = sum(raw_targets.values(), Decimal(0))
+    if targets_sum <= 0:
+        warnings.append(
+            "Nenhuma meta de alocação por classe configurada. Defina suas metas "
+            "para obter sugestões de rebalanceamento."
+        )
+    elif abs(targets_sum - Decimal("100")) > Decimal("0.5"):
+        warnings.append(
+            f"A soma das metas configuradas é {float(targets_sum):.1f}% (ideal: 100%)."
+        )
+
+    # Normaliza pesos apenas para calculo proporcional se targets_sum > 0
+    norm_targets: dict[str, Decimal] = (
+        {cls: (pct / targets_sum) * Decimal("100") for cls, pct in raw_targets.items()}
+        if targets_sum > 0
+        else {}
+    )
+
+    # 3. Margem mensal restante de isencao (Acoes 20k, Cripto 35k)
+    month_sales = await _load_current_month_sales_by_class(db, portfolio.id, today)
+    acao_used = month_sales.get("ACAO", Decimal(0))
+    cripto_used = month_sales.get("CRIPTO", Decimal(0))
+    acao_remaining = max(Decimal(0), _ACAO_MONTHLY_EXEMPTION - acao_used)
+    cripto_remaining = max(Decimal(0), _CRIPTO_MONTHLY_EXEMPTION - cripto_used)
+
+    drift_before = _compute_drift_pct(values_by_class, norm_targets, current_total)
+
+    post_total = current_total + contribution
+    sell_by_class: dict[str, Decimal] = defaultdict(lambda: Decimal(0))
+    buy_by_class: dict[str, Decimal] = defaultdict(lambda: Decimal(0))
+    tax_by_class: dict[str, Decimal] = defaultdict(lambda: Decimal(0))
+    actions: list[dict[str, Any]] = []
+
+    acao_sales_suggested = Decimal(0)
+    cripto_sales_suggested = Decimal(0)
+    total_estimated_tax = Decimal(0)
+    estimated_tax_saved = Decimal(0)
+
+    # 4. Fase de Vendas Tributariamente Inteligentes (se allow_sales e metas > 0)
+    if allow_sales and post_total > 0 and targets_sum > 0:
+        for cls in sorted(values_by_class.keys()):
+            cur_val = values_by_class[cls]
+            tgt_val = post_total * (norm_targets.get(cls, Decimal(0)) / Decimal("100"))
+            excess = cur_val - tgt_val
+            if excess <= Decimal("1.00"):
+                continue
+
+            # Ordena posicoes da classe: prejuizo primeiro, depois menor margem de lucro
+            def _pos_sort_key(p: Any) -> tuple[int, float]:
+                val = float(p.current_value or 0.0)
+                inv = float(p.invested_value or 0.0)
+                gain_ratio = ((val - inv) / val) if val > 0 else 0.0
+                return (0 if gain_ratio <= 0 else 1, gain_ratio)
+
+            cls_positions = sorted(positions_by_class.get(cls, []), key=_pos_sort_key)
+            tax_rate = _TAX_RATES.get(cls, Decimal("0.15"))
+            remaining_excess = excess
+
+            for pos in cls_positions:
+                if remaining_excess <= Decimal("1.00"):
+                    break
+                pos_val = Decimal(str(pos.current_value or 0))
+                pos_inv = Decimal(str(pos.invested_value or 0))
+                if pos_val <= 0:
+                    continue
+                gain_total = pos_val - pos_inv
+                gain_ratio = (gain_total / pos_val) if pos_val > 0 else Decimal(0)
+
+                sell_cap = min(remaining_excess, pos_val)
+
+                # Caso A: Prejuizo latente -> venda com IR zero (tax-loss harvesting)
+                # Observacao legal: vendas com prejuizo ainda consomem o volume bruto mensal.
+                if gain_ratio <= 0:
+                    sell_amt = sell_cap
+                    est_gain = sell_amt * gain_ratio
+                    est_tax = Decimal(0)
+                    tax_status = "PREJUIZO_ZERO_IR"
+                    reason = (
+                        "Posição com prejuízo latente: venda sem IR (gera crédito "
+                        "compensável em lucros futuros)."
+                    )
+                    if cls == "ACAO":
+                        acao_sales_suggested += sell_amt
+                        acao_remaining = max(Decimal(0), acao_remaining - sell_amt)
+                    elif cls == "CRIPTO":
+                        cripto_sales_suggested += sell_amt
+                        cripto_remaining = max(Decimal(0), cripto_remaining - sell_amt)
+                else:
+                    # Caso B: Lucro latente -> verifica franquia mensal (ACAO 20k / CRIPTO 35k)
+                    is_exempt_class = cls in {"ACAO", "CRIPTO"}
+                    exempt_headroom = (
+                        acao_remaining
+                        if cls == "ACAO"
+                        else (cripto_remaining if cls == "CRIPTO" else Decimal(0))
+                    )
+                    fits_exemption = (
+                        is_exempt_class
+                        and exempt_headroom >= Decimal("1.00")
+                        and (respect_tax_exemptions or sell_cap <= exempt_headroom)
+                    )
+
+                    if fits_exemption:
+                        sell_amt = min(sell_cap, exempt_headroom)
+                        est_gain = sell_amt * gain_ratio
+                        est_tax = Decimal(0)
+                        estimated_tax_saved += est_gain * tax_rate
+                        if cls == "ACAO":
+                            acao_remaining -= sell_amt
+                            acao_sales_suggested += sell_amt
+                            tax_status = "ISENTO_ATE_20K"
+                            reason = "Dentro da isenção mensal de R$ 20.000 para vendas de Ações BR."
+                        else:
+                            cripto_remaining -= sell_amt
+                            cripto_sales_suggested += sell_amt
+                            tax_status = "ISENTO_ATE_35K"
+                            reason = "Dentro da isenção mensal de R$ 35.000 para vendas de Criptomoedas."
+                    elif respect_tax_exemptions:
+                        # Bloqueia venda tributavel com lucro para evitar IR
+                        continue
+                    else:
+                        sell_amt = sell_cap
+                        est_gain = sell_amt * gain_ratio
+                        est_tax = max(Decimal(0), est_gain * tax_rate)
+                        if cls == "ACAO":
+                            acao_sales_suggested += sell_amt
+                            acao_remaining = max(Decimal(0), acao_remaining - sell_amt)
+                        elif cls == "CRIPTO":
+                            cripto_sales_suggested += sell_amt
+                            cripto_remaining = max(Decimal(0), cripto_remaining - sell_amt)
+                        tax_status = (
+                            "TRIBUTAVEL_20"
+                            if tax_rate >= Decimal("0.20")
+                            else "TRIBUTAVEL_15"
+                        )
+                        reason = (
+                            f"Venda tributável ({int(tax_rate * 100)}% sobre ganho de capital) "
+                            "habilitada fora da faixa de isenção."
+                        )
+
+                if sell_amt < Decimal("1.00"):
+                    continue
+
+                unit_price = Decimal(str(pos.current_price_brl or 0))
+                est_qty = (
+                    round(float(sell_amt / unit_price), 4) if unit_price > 0 else None
+                )
+                sell_by_class[cls] += sell_amt
+                tax_by_class[cls] += est_tax
+                total_estimated_tax += est_tax
+                remaining_excess -= sell_amt
+                actions.append(
+                    {
+                        "action": "SELL",
+                        "asset_type": cls,
+                        "label": asset_type_label(cls),
+                        "ticker": pos.ticker,
+                        "suggested_amount": _round_money(sell_amt),
+                        "estimated_quantity": est_qty,
+                        "estimated_gain": _round_money(est_gain),
+                        "estimated_tax": _round_money(est_tax),
+                        "tax_status": tax_status,
+                        "reason": reason,
+                    }
+                )
+
+    total_sell = sum(sell_by_class.values(), Decimal(0))
+    available_cash = contribution + total_sell
+
+    # 5. Fase de Compras (aloca aporte + produto das vendas nas classes subalocadas)
+    if available_cash >= Decimal("1.00") and targets_sum > 0:
+        deficits: dict[str, Decimal] = {}
+        for cls, tgt_pct in norm_targets.items():
+            tgt_val = post_total * (tgt_pct / Decimal("100"))
+            after_sell_val = values_by_class.get(cls, Decimal(0)) - sell_by_class.get(
+                cls, Decimal(0)
+            )
+            deficit = tgt_val - after_sell_val
+            if deficit > Decimal("0.01"):
+                deficits[cls] = deficit
+
+        total_deficit = sum(deficits.values(), Decimal(0))
+        if total_deficit > 0:
+            for cls, deficit in sorted(
+                deficits.items(), key=lambda kv: kv[1], reverse=True
+            ):
+                alloc_buy = available_cash * (deficit / total_deficit)
+                if alloc_buy < Decimal("1.00"):
+                    continue
+                buy_by_class[cls] += alloc_buy
+                actions.append(
+                    {
+                        "action": "BUY",
+                        "asset_type": cls,
+                        "label": asset_type_label(cls),
+                        "ticker": None,
+                        "suggested_amount": _round_money(alloc_buy),
+                        "estimated_quantity": None,
+                        "estimated_gain": 0.0,
+                        "estimated_tax": 0.0,
+                        "tax_status": "APORTE_COMPRA",
+                        "reason": (
+                            f"Direcionar para classe subalocada ({asset_type_label(cls)}) "
+                            "para reduzir o desvio da meta sem gerar IR."
+                        ),
+                    }
+                )
+
+    # 6. Monta visao comparativa por classe (Antes vs Projetado)
+    all_classes = sorted(set(values_by_class.keys()) | set(norm_targets.keys()))
+    projected_values: dict[str, Decimal] = {}
+    for cls in all_classes:
+        projected_values[cls] = max(
+            Decimal(0),
+            values_by_class.get(cls, Decimal(0))
+            - sell_by_class.get(cls, Decimal(0))
+            + buy_by_class.get(cls, Decimal(0)),
+        )
+
+    projected_total = sum(projected_values.values(), Decimal(0))
+    drift_after = _compute_drift_pct(projected_values, norm_targets, projected_total)
+
+    classes_plan: list[dict[str, Any]] = []
+    for cls in all_classes:
+        cur_val = values_by_class.get(cls, Decimal(0))
+        proj_val = projected_values.get(cls, Decimal(0))
+        cur_pct = (
+            round(float((cur_val / current_total) * Decimal("100")), 2)
+            if current_total > 0
+            else 0.0
+        )
+        proj_pct = (
+            round(float((proj_val / projected_total) * Decimal("100")), 2)
+            if projected_total > 0
+            else 0.0
+        )
+        classes_plan.append(
+            {
+                "asset_type": cls,
+                "label": asset_type_label(cls),
+                "current_value": _round_money(cur_val),
+                "current_pct": cur_pct,
+                "target_pct": round(float(raw_targets.get(cls, Decimal(0))), 2),
+                "projected_value": _round_money(proj_val),
+                "projected_pct": proj_pct,
+                "suggested_buy": _round_money(buy_by_class.get(cls, Decimal(0))),
+                "suggested_sell": _round_money(sell_by_class.get(cls, Decimal(0))),
+                "estimated_tax": _round_money(tax_by_class.get(cls, Decimal(0))),
+            }
+        )
+    classes_plan.sort(key=lambda item: item["target_pct"], reverse=True)
+
+    return {
+        "reference_date": today,
+        "current_total_value": _round_money(current_total),
+        "contribution_amount": _round_money(contribution),
+        "projected_total_value": _round_money(projected_total),
+        "total_buy_suggested": _round_money(sum(buy_by_class.values(), Decimal(0))),
+        "total_sell_suggested": _round_money(total_sell),
+        "drift_before_pct": drift_before,
+        "drift_after_pct": drift_after,
+        "targets_sum_pct": round(float(targets_sum), 2),
+        "tax_summary": {
+            "acao_exemption_limit": float(_ACAO_MONTHLY_EXEMPTION),
+            "acao_sales_used_month": _round_money(acao_used),
+            "acao_sales_suggested": _round_money(acao_sales_suggested),
+            "acao_exemption_remaining": _round_money(acao_remaining),
+            "cripto_exemption_limit": float(_CRIPTO_MONTHLY_EXEMPTION),
+            "cripto_sales_used_month": _round_money(cripto_used),
+            "cripto_sales_suggested": _round_money(cripto_sales_suggested),
+            "cripto_exemption_remaining": _round_money(cripto_remaining),
+            "total_estimated_tax": _round_money(total_estimated_tax),
+            "estimated_tax_saved": _round_money(estimated_tax_saved),
+        },
+        "classes": classes_plan,
+        "actions": actions,
+        "warnings": warnings,
+    }

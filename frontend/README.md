@@ -110,6 +110,7 @@ frontend/
 - **Seleção Múltipla e Exclusão em Lote:** Checkboxes individuais/por página e ação direta "Excluir grupo" em `Transacoes.tsx` para limpeza instantânea de uma classe ou seleção de transações em uma única requisição.
 - **Evolução Patrimonial Contínua:** Ponto intradiário em tempo real combinando o fechamento histórico a cotações ao vivo no `ResumePage.tsx`.
 - **Extrato Executivo Mensal em PDF (`MonthlyReportModal.tsx`):** Botão direto no Dashboard Resumo para seleção de mês/ano e download do relatório consolidado mensal em PDF.
+- **Simulador de Rebalanceamento Tributariamente Inteligente (`TaxRebalanceSimulator.tsx`):** Integrado à página de Metas (`MetasPage.tsx`) para simular aportes e vendas com eficiência fiscal (tax-loss harvesting e franquias mensais de R$ 20k em Ações e R$ 35k em Cripto).
 
 ### 3.8 Painel de Eventos Corporativos e Leilão de Frações (`PendingCorporateFractionsPanel.tsx`)
 - Histórico de eventos corporativos aplicados aos ativos da carteira (grupamentos, desdobramentos, bonificações) na página de Patrimônio.
