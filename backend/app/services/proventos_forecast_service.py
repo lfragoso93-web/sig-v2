@@ -38,6 +38,7 @@ from app.services.corporate_action_position_reader import (
     load_global_corporate_actions_by_ticker,
 )
 from app.services.historical_position_projection_reader import load_open_positions_as_of
+from app.services.proventos_service import READ_PORTFOLIO_PROVENTOS
 
 _MONEY_STEP = Decimal("0.01")
 _BRL_ELIGIBLE_TYPES = frozenset(
@@ -100,7 +101,11 @@ async def get_calendar_and_forecast(
     clock: Clock = SYSTEM_CLOCK,
 ) -> dict:
     """Retorna calendario de proximos proventos confirmados e previsao mensal."""
-    portfolio = await get_accessible_portfolio(db, access)
+    portfolio = await get_accessible_portfolio(
+        db,
+        access,
+        required_permission=READ_PORTFOLIO_PROVENTOS,
+    )
     today = clock.today()
     normalized_filter = normalize_asset_type(asset_type) if asset_type else None
 

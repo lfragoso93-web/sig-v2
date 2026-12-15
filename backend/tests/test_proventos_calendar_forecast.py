@@ -78,9 +78,10 @@ async def test_calendar_and_forecast_combines_confirmed_and_projected_without_do
     clock = FrozenClock(datetime(2026, 6, 10, 12, 0, tzinfo=timezone.utc))
 
     portfolio = SimpleNamespace(id=10, user_id=1)
+    access_mock = AsyncMock(return_value=portfolio)
     monkeypatch.setattr(
         "app.services.proventos_forecast_service.get_accessible_portfolio",
-        AsyncMock(return_value=portfolio),
+        access_mock,
     )
 
     # Um evento ja pago (nao deve entrar no calendario) e um confirmado em Jun/2026
@@ -176,6 +177,10 @@ async def test_calendar_and_forecast_combines_confirmed_and_projected_without_do
 
     data = await get_calendar_and_forecast(
         db, access, months_ahead=12, clock=clock
+    )
+    assert (
+        access_mock.await_args.kwargs["required_permission"]
+        == READ_PORTFOLIO_PROVENTOS
     )
 
     # Calendario: apenas o evento futuro confirmado de MXRF11
