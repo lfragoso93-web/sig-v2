@@ -179,6 +179,15 @@ export default function LoginPage() {
         </p>
       </div>
 
+      {/* Acesso único do ecossistema */}
+      <a
+        href="/api/v1/auth/oidc/login"
+        className="btn btn-secondary"
+        style={{ width: '100%', textDecoration: 'none', justifyContent: 'center' }}
+      >
+        Entrar com Conta do Ecossistema
+      </a>
+
       {/* Google OAuth (Issue #97) */}
       {googleOAuthEnabled && (
         <>

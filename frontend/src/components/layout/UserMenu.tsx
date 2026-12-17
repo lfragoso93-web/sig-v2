@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom"
 import { useState, useRef, useEffect } from 'react'
-import { BookOpen, ChevronDown, FileUp, LogOut, Settings } from 'lucide-react'
+import { BookOpen, ChevronDown, ExternalLink, FileUp, KeyRound, LayoutGrid, LogOut, Settings, Wallet } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
 import { useAppStore } from '@/store/appStore'
@@ -41,6 +41,17 @@ export default function UserMenu() {
     .slice(0, 2)
     .map(w => w[0].toUpperCase())
     .join('')
+
+  const isStaging = window.location.hostname.includes('staging')
+  const portalUrl = isStaging
+    ? 'https://sistemas-staging.lfconsultoria.dpdns.org'
+    : 'https://sistemas.lfconsultoria.dpdns.org'
+  const sgfUrl = isStaging
+    ? 'https://sgf-staging.lfconsultoria.dpdns.org'
+    : 'https://sgf.lfconsultoria.dpdns.org'
+  const authSettingsUrl = isStaging
+    ? 'https://auth-staging.lfconsultoria.dpdns.org/if/user/#/settings'
+    : 'https://auth.lfconsultoria.dpdns.org/if/user/#/settings'
 
   return (
     <>
@@ -163,6 +174,64 @@ export default function UserMenu() {
                 <FileUp size={14} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} />
                 Importar Extratos / Notas
               </button>
+
+              <div style={{ height: '1px', background: 'var(--color-divider)', margin: 'var(--space-1) 0' }} />
+
+              <a
+                href={portalUrl}
+                style={{
+                  width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                  gap: 'var(--space-2)', padding: 'var(--space-2) var(--space-3)',
+                  borderRadius: 'var(--radius-md)', textDecoration: 'none',
+                  color: 'var(--color-text)', fontSize: 'var(--text-xs)',
+                }}
+                onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-surface-offset)')}
+                onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                  <LayoutGrid size={14} style={{ color: 'var(--color-primary)', flexShrink: 0 }} />
+                  Gerenciador de Sistemas
+                </span>
+                <ExternalLink size={12} style={{ color: 'var(--color-text-muted)' }} />
+              </a>
+
+              <a
+                href={sgfUrl}
+                style={{
+                  width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                  gap: 'var(--space-2)', padding: 'var(--space-2) var(--space-3)',
+                  borderRadius: 'var(--radius-md)', textDecoration: 'none',
+                  color: 'var(--color-text)', fontSize: 'var(--text-xs)',
+                }}
+                onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-surface-offset)')}
+                onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                  <Wallet size={14} style={{ color: 'var(--color-primary)', flexShrink: 0 }} />
+                  SGF Finanças
+                </span>
+                <ExternalLink size={12} style={{ color: 'var(--color-text-muted)' }} />
+              </a>
+
+              <a
+                href={authSettingsUrl}
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                  gap: 'var(--space-2)', padding: 'var(--space-2) var(--space-3)',
+                  borderRadius: 'var(--radius-md)', textDecoration: 'none',
+                  color: 'var(--color-text)', fontSize: 'var(--text-xs)',
+                }}
+                onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-surface-offset)')}
+                onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                  <KeyRound size={14} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} />
+                  Segurança & 2FA
+                </span>
+                <ExternalLink size={12} style={{ color: 'var(--color-text-muted)' }} />
+              </a>
 
               <div style={{ height: '1px', background: 'var(--color-divider)', margin: 'var(--space-1) 0' }} />
 
