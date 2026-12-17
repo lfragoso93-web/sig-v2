@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   Trash2, Plus, Pencil, Check, X, Loader2,
@@ -13,8 +13,6 @@ import DistribuicaoCarteira from '@/components/configuracoes/DistribuicaoCarteir
 import MfaSecuritySection from '@/components/configuracoes/MfaSecuritySection'
 import { getApiErrorDetail } from '@/utils/apiError'
 import { getPasswordPolicyError } from '@/utils/passwordPolicy'
-
-const AdminPanel = lazy(() => import('@/components/admin/AdminPanel'))
 
 function SectionCard({ children }: { children: React.ReactNode }) {
   return <section className="card settings-card">{children}</section>
@@ -621,8 +619,6 @@ function DangerZone() {
 }
 
 export default function Configuracoes() {
-  const { user } = useAuth()
-  const isSuperAdmin = user?.role === 'superadmin'
   const [searchParams, setSearchParams] = useSearchParams()
   const tabParam = searchParams.get('tab') as TabId | null
   const initialTab: TabId = (tabParam && ['conta', 'carteiras', 'distribuicao', 'avancado'].includes(tabParam))
@@ -661,15 +657,6 @@ export default function Configuracoes() {
         )}
         {activeTab === 'avancado' && (
           <div className="settings-stack">
-            {isSuperAdmin && (
-              <Suspense
-                fallback={
-                  <div className="skeleton" style={{ height: 140, borderRadius: 'var(--radius-lg)' }} />
-                }
-              >
-                <AdminPanel />
-              </Suspense>
-            )}
             <DangerZone />
           </div>
         )}
