@@ -23,6 +23,7 @@ const ResumePage                = lazy(() => import('@/pages/ResumePage'))
 const PatrimonioPage            = lazy(() => import('@/pages/PatrimonioPage'))
 const EsqueceuSenha             = lazy(() => import('@/pages/EsqueceuSenha'))
 const GoogleCallbackPage        = lazy(() => import('@/pages/auth/GoogleCallbackPage'))
+const OidcCallbackPage          = lazy(() => import('@/pages/auth/OidcCallbackPage'))
 const RentabilidadePage         = lazy(() => import('@/pages/RentabilidadePage'))
 const Transacoes                = lazy(() => import('@/pages/Transacoes'))
 const Configuracoes             = lazy(() => import('@/pages/Configuracoes'))
@@ -115,6 +116,7 @@ const router = createBrowserRouter([
           { path: 'esqueceu-senha', element: <RouteSuspense><EsqueceuSenha /></RouteSuspense> },
           { path: 'redefinir-senha', element: <RouteSuspense><EsqueceuSenha /></RouteSuspense> },
           { path: 'google/callback', element: <RouteSuspense><GoogleCallbackPage /></RouteSuspense> },
+          { path: 'oidc/callback',   element: <RouteSuspense><OidcCallbackPage /></RouteSuspense> },
         ],
       },
 

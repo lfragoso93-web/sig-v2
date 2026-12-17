@@ -1,6 +1,8 @@
 """Rotas de autenticacao, seguranca, OAuth e MFA do SGI v2."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -36,7 +38,7 @@ from app.schemas.auth import (
     TokenResponse,
 )
 from app.schemas.user import UserCreate
-from app.services import auth_service
+from app.services import auth_service, oidc_service
 from app.services.user_service import get_user_by_id
 
 router = APIRouter(tags=["auth"])
@@ -286,3 +288,43 @@ async def mfa_verify(
     )
     await db.commit()
     return tokens
+
+
+# ── Ecossistema OIDC (Authentik SSO) ──────────────────────────────────────
+
+
+class OidcExchangeRequest(BaseModel):
+    code: str
+
+
+@router.get("/oidc/login")
+async def oidc_login():
+    """Redireciona para o login unificado do ecossistema (OIDC + PKCE)."""
+    url = await oidc_service.build_oidc_login_url()
+    return RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
+
+
+@router.get("/oidc/callback")
+async def oidc_callback(
+    code: str,
+    state: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Recebe callback OIDC, vincula usuario existente por e-mail e emite codigo efemero."""
+    exchange_code = await oidc_service.handle_oidc_callback(db, code, state)
+    await db.commit()
+    return RedirectResponse(
+        url=f"/auth/oidc/callback?code={exchange_code}",
+        status_code=status.HTTP_302_FOUND,
+    )
+
+
+@router.post("/oidc/exchange", response_model=TokenResponse)
+@limiter.limit("20/minute")
+async def oidc_exchange(
+    request: Request,
+    data: OidcExchangeRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Troca codigo efemero OIDC por access/refresh token (ou desafio MFA interno)."""
+    return await oidc_service.exchange_oidc_code(db, data.code)

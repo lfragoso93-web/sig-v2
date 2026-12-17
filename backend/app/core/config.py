@@ -82,6 +82,13 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_SECRET: Optional[str] = None
     GOOGLE_REDIRECT_URI: Optional[str] = None
 
+    # Ecossistema OIDC (Authentik SSO — opcional, preserva usuarios existentes por e-mail)
+    OIDC_ISSUER_URL: Optional[str] = None
+    OIDC_INTERNAL_ISSUER_URL: Optional[str] = None
+    OIDC_CLIENT_ID: Optional[str] = None
+    OIDC_CLIENT_SECRET: Optional[str] = None
+    OIDC_REDIRECT_URI: Optional[str] = None
+
     # AI / LLM Support (optional providers configurable via .env or SuperAdmin panel)
     GEMINI_API_KEY: Optional[str] = None
     GEMINI_MODEL: str = "gemini-2.5-flash"
