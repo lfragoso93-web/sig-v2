@@ -44,8 +44,8 @@ export default function UserMenu() {
 
   const isStaging = window.location.hostname.includes('staging')
   const portalUrl = isStaging
-    ? 'https://sistemas-staging.lfconsultoria.dpdns.org'
-    : 'https://sistemas.lfconsultoria.dpdns.org'
+    ? 'https://sistemas-staging.lfconsultoria.dpdns.org/?hub=1'
+    : 'https://sistemas.lfconsultoria.dpdns.org/?hub=1'
   const sgfUrl = isStaging
     ? 'https://sgf-staging.lfconsultoria.dpdns.org'
     : 'https://sgf.lfconsultoria.dpdns.org'
