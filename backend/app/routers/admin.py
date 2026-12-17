@@ -1157,22 +1157,23 @@ async def admin_whatsapp_sgi_summary(
     total_cost = 0.0
     by_ticker: dict[str, dict[str, float]] = {}
     for p in portfolios:
-        positions = await get_portfolio_positions(db, p.id)
-        for pos in positions:
-            qty = float(pos.get("quantity") or 0.0)
-            if qty <= 0:
-                continue
-            cur_val = float(pos.get("current_value") or 0.0)
-            inv_val = float(pos.get("invested_value") or 0.0)
-            total_market += cur_val
-            total_cost += inv_val
-            ticker = str(pos.get("ticker") or "ATIVO")
-            agg = by_ticker.setdefault(
-                ticker, {"quantity": 0.0, "total_invested": 0.0, "current_value": 0.0}
-            )
-            agg["quantity"] += qty
-            agg["total_invested"] += inv_val
-            agg["current_value"] += cur_val
+        groups = await get_portfolio_positions(db, p.id, target_user.id)
+        for group in groups:
+            for pos in group.get("positions") or []:
+                qty = float(pos.get("quantity") or 0.0)
+                if qty <= 0:
+                    continue
+                cur_val = float(pos.get("current_value") or 0.0)
+                inv_val = float(pos.get("invested_value") or 0.0)
+                total_market += cur_val
+                total_cost += inv_val
+                ticker = str(pos.get("ticker") or "ATIVO")
+                agg = by_ticker.setdefault(
+                    ticker, {"quantity": 0.0, "total_invested": 0.0, "current_value": 0.0}
+                )
+                agg["quantity"] += qty
+                agg["total_invested"] += inv_val
+                agg["current_value"] += cur_val
 
     ranked = sorted(
         by_ticker.items(),
