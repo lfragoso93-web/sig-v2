@@ -1115,3 +1115,98 @@ async def admin_deduplicate_dividends(
 
     report["snapshot_rebuild_queued_portfolio_ids"] = rebuilt_portfolios
     return report
+
+
+@router.get("/whatsapp/sgi-summary", response_model=dict)
+async def admin_whatsapp_sgi_summary(
+    email: str = Query(..., min_length=3, max_length=255),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_superadmin),
+):
+    """Resumo read-only das carteiras de um usuario para o Bot WhatsApp compartilhado."""
+    from sqlalchemy import desc, func as sa_func
+    from app.models.asset import Asset
+    from app.models.portfolio import Portfolio
+    from app.models.portfolio_position import PortfolioPosition
+    from app.models.portfolio_snapshot import PortfolioSnapshot
+
+    norm_email = email.strip().lower()
+    target_user = (
+        await db.execute(select(User).where(sa_func.lower(User.email) == norm_email))
+    ).scalar_one_or_none()
+    if not target_user or not target_user.is_active:
+        return {"found": False, "email": norm_email}
+
+    portfolios = (
+        await db.execute(
+            select(Portfolio).where(
+                Portfolio.user_id == target_user.id,
+                Portfolio.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+    if not portfolios:
+        return {
+            "found": True,
+            "user_name": target_user.name,
+            "portfolios_count": 0,
+            "total_market_value": 0.0,
+            "total_cost_basis": 0.0,
+            "top_positions": [],
+        }
+
+    p_ids = [p.id for p in portfolios]
+    total_market = 0.0
+    total_cost = 0.0
+    last_date: str | None = None
+    for p in portfolios:
+        snap = (
+            await db.execute(
+                select(PortfolioSnapshot)
+                .where(PortfolioSnapshot.portfolio_id == p.id)
+                .order_by(desc(PortfolioSnapshot.snapshot_date))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if snap:
+            total_market += float(snap.market_value or 0)
+            total_cost += float(snap.cost_basis or 0)
+            d_iso = snap.snapshot_date.isoformat()
+            if last_date is None or d_iso > last_date:
+                last_date = d_iso
+
+    pos_rows = (
+        await db.execute(
+            select(
+                Asset.ticker,
+                sa_func.sum(PortfolioPosition.quantity).label("qty"),
+                sa_func.sum(PortfolioPosition.total_invested).label("invested"),
+            )
+            .join(Asset, Asset.id == PortfolioPosition.asset_id)
+            .where(
+                PortfolioPosition.portfolio_id.in_(p_ids),
+                PortfolioPosition.quantity > 0,
+            )
+            .group_by(Asset.ticker)
+            .order_by(desc("invested"))
+            .limit(5)
+        )
+    ).all()
+
+    return {
+        "found": True,
+        "user_name": target_user.name,
+        "portfolios_count": len(portfolios),
+        "portfolio_names": [p.name for p in portfolios[:5]],
+        "total_market_value": round(total_market, 2),
+        "total_cost_basis": round(total_cost, 2),
+        "snapshot_date": last_date,
+        "top_positions": [
+            {
+                "ticker": r.ticker,
+                "quantity": float(r.qty or 0),
+                "total_invested": round(float(r.invested or 0), 2),
+            }
+            for r in pos_rows
+        ],
+    }
