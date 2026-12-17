@@ -1124,11 +1124,9 @@ async def admin_whatsapp_sgi_summary(
     _: User = Depends(require_superadmin),
 ):
     """Resumo read-only das carteiras de um usuario para o Bot WhatsApp compartilhado."""
-    from sqlalchemy import desc, func as sa_func
-    from app.models.asset import Asset
+    from sqlalchemy import func as sa_func
     from app.models.portfolio import Portfolio
-    from app.models.portfolio_position import PortfolioPosition
-    from app.models.portfolio_snapshot import PortfolioSnapshot
+    from app.services.portfolio_service import get_portfolio_positions
 
     norm_email = email.strip().lower()
     target_user = (
@@ -1155,43 +1153,32 @@ async def admin_whatsapp_sgi_summary(
             "top_positions": [],
         }
 
-    p_ids = [p.id for p in portfolios]
     total_market = 0.0
     total_cost = 0.0
-    last_date: str | None = None
+    by_ticker: dict[str, dict[str, float]] = {}
     for p in portfolios:
-        snap = (
-            await db.execute(
-                select(PortfolioSnapshot)
-                .where(PortfolioSnapshot.portfolio_id == p.id)
-                .order_by(desc(PortfolioSnapshot.snapshot_date))
-                .limit(1)
+        positions = await get_portfolio_positions(db, p.id)
+        for pos in positions:
+            qty = float(pos.get("quantity") or 0.0)
+            if qty <= 0:
+                continue
+            cur_val = float(pos.get("current_value") or 0.0)
+            inv_val = float(pos.get("invested_value") or 0.0)
+            total_market += cur_val
+            total_cost += inv_val
+            ticker = str(pos.get("ticker") or "ATIVO")
+            agg = by_ticker.setdefault(
+                ticker, {"quantity": 0.0, "total_invested": 0.0, "current_value": 0.0}
             )
-        ).scalar_one_or_none()
-        if snap:
-            total_market += float(snap.market_value or 0)
-            total_cost += float(snap.cost_basis or 0)
-            d_iso = snap.snapshot_date.isoformat()
-            if last_date is None or d_iso > last_date:
-                last_date = d_iso
+            agg["quantity"] += qty
+            agg["total_invested"] += inv_val
+            agg["current_value"] += cur_val
 
-    pos_rows = (
-        await db.execute(
-            select(
-                Asset.ticker,
-                sa_func.sum(PortfolioPosition.quantity).label("qty"),
-                sa_func.sum(PortfolioPosition.total_invested).label("invested"),
-            )
-            .join(Asset, Asset.id == PortfolioPosition.asset_id)
-            .where(
-                PortfolioPosition.portfolio_id.in_(p_ids),
-                PortfolioPosition.quantity > 0,
-            )
-            .group_by(Asset.ticker)
-            .order_by(desc("invested"))
-            .limit(5)
-        )
-    ).all()
+    ranked = sorted(
+        by_ticker.items(),
+        key=lambda kv: kv[1]["current_value"] or kv[1]["total_invested"],
+        reverse=True,
+    )[:5]
 
     return {
         "found": True,
@@ -1200,13 +1187,12 @@ async def admin_whatsapp_sgi_summary(
         "portfolio_names": [p.name for p in portfolios[:5]],
         "total_market_value": round(total_market, 2),
         "total_cost_basis": round(total_cost, 2),
-        "snapshot_date": last_date,
         "top_positions": [
             {
-                "ticker": r.ticker,
-                "quantity": float(r.qty or 0),
-                "total_invested": round(float(r.invested or 0), 2),
+                "ticker": ticker,
+                "quantity": round(vals["quantity"], 6),
+                "total_invested": round(vals["current_value"] or vals["total_invested"], 2),
             }
-            for r in pos_rows
+            for ticker, vals in ranked
         ],
     }
