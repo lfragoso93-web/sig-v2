@@ -71,35 +71,37 @@ def _send_smtp_test_sync(to_email: str) -> dict:
         }
 
     now_str = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M:%S UTC")
-    subject = "SGI v2 — Teste de Configuração SMTP"
+    sender_name = "GS" if settings.EMAILS_FROM_NAME.strip().lower() in ("", "sgi", "sgi v2") else settings.EMAILS_FROM_NAME
+    subject = "GS — Teste de Configuração SMTP"
     html_body = (
         "<!DOCTYPE html><html>"
         "<body style=\"font-family: sans-serif; color: #1a1a1a; padding: 20px;\">"
         "<div style=\"max-width: 560px; margin: 0 auto; "
         "border: 1px solid #e5e7eb; border-radius: 8px; padding: 32px;\">"
-        "<h2 style=\"color: #0d9488; margin-top: 0;\">SGI v2 — Diagnóstico SMTP</h2>"
-        "<p>Este é um e-mail de teste disparado pelo <strong>Painel Administrativo</strong> do SGI v2.</p>"
+        "<h2 style=\"color: #0d9488; margin-top: 0;\">GS — Diagnóstico SMTP</h2>"
+        "<p>Este é um e-mail de teste disparado pelo <strong>Console Administrativo</strong> "
+        "do <strong>GS (Gerenciador de Sistemas — SGI &amp; SGF)</strong>.</p>"
         "<ul style=\"font-size: 13px; color: #374151; line-height: 1.6;\">"
         f"<li><strong>Servidor:</strong> {settings.SMTP_HOST}:{settings.SMTP_PORT} (TLS: {'Sim' if settings.SMTP_USE_TLS else 'Não'})</li>"
-        f"<li><strong>Remetente:</strong> {settings.EMAILS_FROM_NAME} &lt;{settings.EMAILS_FROM_EMAIL}&gt;</li>"
+        f"<li><strong>Remetente:</strong> {sender_name} &lt;{settings.EMAILS_FROM_EMAIL}&gt;</li>"
         f"<li><strong>Horário:</strong> {now_str}</li>"
         "</ul>"
         "<p style=\"font-size: 12px; color: #059669; font-weight: 600;\">"
-        "Se você recebeu esta mensagem, o envio de e-mails transacionais está funcionando perfeitamente."
+        "Se você recebeu esta mensagem, o envio de e-mails transacionais compartilhado entre SGI e SGF está funcionando perfeitamente."
         "</p>"
         "</div></body></html>"
     )
     text_body = (
-        "SGI v2 — Diagnóstico SMTP\n\n"
-        "Este é um e-mail de teste disparado pelo Painel Administrativo do SGI v2.\n"
+        "GS — Diagnóstico SMTP\n\n"
+        "Este é um e-mail de teste disparado pelo Console Administrativo do GS (Gerenciador de Sistemas — SGI & SGF).\n"
         f"Servidor: {settings.SMTP_HOST}:{settings.SMTP_PORT}\n"
-        f"Remetente: {settings.EMAILS_FROM_NAME} <{settings.EMAILS_FROM_EMAIL}>\n"
+        f"Remetente: {sender_name} <{settings.EMAILS_FROM_EMAIL}>\n"
         f"Horário: {now_str}\n"
     )
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
-    msg["From"] = f"{settings.EMAILS_FROM_NAME} <{settings.EMAILS_FROM_EMAIL}>"
+    msg["From"] = f"{sender_name} <{settings.EMAILS_FROM_EMAIL}>"
     msg["To"] = to_email
     msg.attach(MIMEText(text_body, "plain", _charset="utf-8"))
     msg.attach(MIMEText(html_body, "html", _charset="utf-8"))
