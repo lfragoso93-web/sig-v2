@@ -1157,7 +1157,7 @@ async def admin_whatsapp_sgi_summary(
     total_cost = 0.0
     priced_count = 0
     unpriced_count = 0
-    by_ticker: dict[str, dict[str, Any]] = {}
+    by_ticker: dict[str, dict[str, float | bool]] = {}
     for p in portfolios:
         groups = await get_portfolio_positions(db, p.id, target_user.id)
         for group in groups:
