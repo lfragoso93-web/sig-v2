@@ -23,9 +23,10 @@ FROM nginx:1.31.0-alpine AS runtime
 # O nginx roda como usuário não-root (uid 101) na porta 80 sem file capabilities
 # (setcap causa EPERM sob --cap-drop ALL + no-new-privileges:true); o bind na
 # porta 80 é habilitado pelo sysctl net.ipv4.ip_unprivileged_port_start=80.
-RUN apk upgrade --no-cache \
+ARG SECURITY_REFRESH=2026-12-17
+RUN echo "security-refresh=${SECURITY_REFRESH}" \
+    && apk upgrade --no-cache \
     && apk add --no-cache \
-        'busybox>=1.37.0-r32' \
         'libexpat>=2.8.5-r0' \
         'pcre2>=10.49-r0' \
     && rm /etc/nginx/conf.d/default.conf \
