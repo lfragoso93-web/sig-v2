@@ -1,9 +1,31 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AlertCircle, ArrowLeft, Loader2, ShieldCheck } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import api from '@/services/api'
 import { getApiValidationErrorMessage } from '@/utils/apiError'
+
+type OidcExchangePayload = {
+  access_token?: string
+  refresh_token?: string
+  mfa_required?: boolean
+  mfa_token?: string
+}
+
+const inFlightExchanges = new Map<string, Promise<OidcExchangePayload>>()
+
+function exchangeCodeOnce(code: string): Promise<OidcExchangePayload> {
+  const existing = inFlightExchanges.get(code)
+  if (existing) return existing
+  const promise = api
+    .post<OidcExchangePayload>('/auth/oidc/exchange', { code })
+    .then((res) => res.data)
+    .finally(() => {
+      inFlightExchanges.delete(code)
+    })
+  inFlightExchanges.set(code, promise)
+  return promise
+}
 
 export default function OidcCallbackPage() {
   const [searchParams] = useSearchParams()
@@ -16,7 +38,6 @@ export default function OidcCallbackPage() {
   const [isVerifyingMfa, setIsVerifyingMfa] = useState(false)
 
   const code = searchParams.get('code')
-  const hasExecutedRef = useRef(false)
 
   useEffect(() => {
     if (!code) {
@@ -24,18 +45,11 @@ export default function OidcCallbackPage() {
       setLoading(false)
       return
     }
-    if (hasExecutedRef.current) return
-    hasExecutedRef.current = true
 
     let isMounted = true
     const runExchange = async () => {
       try {
-        const { data } = await api.post<{
-          access_token?: string
-          refresh_token?: string
-          mfa_required?: boolean
-          mfa_token?: string
-        }>('/auth/oidc/exchange', { code })
+        const data = await exchangeCodeOnce(code)
 
         if (!isMounted) return
 
@@ -67,7 +81,7 @@ export default function OidcCallbackPage() {
     return () => {
       isMounted = false
     }
-  }, [code])
+  }, [code, loginWithTokens])
 
   const handleVerifyMfa = async (e: React.FormEvent) => {
     e.preventDefault()

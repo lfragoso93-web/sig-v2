@@ -46,7 +46,7 @@ async def get_current_user(
                 select(User).where(
                     func.lower(User.email) == admin_email,
                     User.is_active.is_(True),
-                    User.role == UserRole.SUPERADMIN,
+                    User.role == UserRole.superadmin,
                 )
             )
             admin_user = res.scalar_one_or_none()
@@ -55,7 +55,7 @@ async def get_current_user(
         # Fallback: primeiro superadmin ativo caso e-mail do Authentik difira do superadmin SGI
         res = await db.execute(
             select(User)
-            .where(User.is_active.is_(True), User.role == UserRole.SUPERADMIN)
+            .where(User.is_active.is_(True), User.role == UserRole.superadmin)
             .order_by(User.id)
             .limit(1)
         )

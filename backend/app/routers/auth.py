@@ -1,6 +1,6 @@
 """Rotas de autenticacao, seguranca, OAuth e MFA do SGI v2."""
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -299,19 +299,32 @@ class OidcExchangeRequest(BaseModel):
 
 @router.get("/oidc/login")
 async def oidc_login():
-    """Redireciona para o login unificado do ecossistema (OIDC + PKCE)."""
-    url = await oidc_service.build_oidc_login_url()
-    return RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
+    """Redireciona para o login unificado do ecossistema (OIDC + PKCE + nonce de navegador)."""
+    url, login_nonce = await oidc_service.build_oidc_login_url()
+    is_secure = settings.ENVIRONMENT.strip().lower() != "development"
+    response = RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
+    response.set_cookie(
+        key=oidc_service.OIDC_NONCE_COOKIE,
+        value=login_nonce,
+        max_age=oidc_service.OIDC_STATE_TTL,
+        httponly=True,
+        secure=is_secure,
+        samesite="lax",
+        path="/api/v1/auth/oidc",
+    )
+    return response
 
 
 @router.get("/oidc/callback")
 async def oidc_callback(
+    request: Request,
     code: str,
     state: str,
     db: AsyncSession = Depends(get_db),
 ):
-    """Recebe callback OIDC, vincula usuario existente por e-mail e emite codigo efemero."""
-    exchange_code = await oidc_service.handle_oidc_callback(db, code, state)
+    """Recebe callback OIDC, vincula e-mail verificado e emite codigo efemero."""
+    login_nonce = request.cookies.get(oidc_service.OIDC_NONCE_COOKIE)
+    exchange_code = await oidc_service.handle_oidc_callback(db, code, state, login_nonce)
     await db.commit()
     return RedirectResponse(
         url=f"/auth/oidc/callback?code={exchange_code}",
@@ -323,8 +336,19 @@ async def oidc_callback(
 @limiter.limit("20/minute")
 async def oidc_exchange(
     request: Request,
+    response: Response,
     data: OidcExchangeRequest,
     db: AsyncSession = Depends(get_db),
 ):
     """Troca codigo efemero OIDC por access/refresh token (ou desafio MFA interno)."""
-    return await oidc_service.exchange_oidc_code(db, data.code)
+    login_nonce = request.cookies.get(oidc_service.OIDC_NONCE_COOKIE)
+    tokens = await oidc_service.exchange_oidc_code(db, data.code, login_nonce)
+    is_secure = settings.ENVIRONMENT.strip().lower() != "development"
+    response.delete_cookie(
+        key=oidc_service.OIDC_NONCE_COOKIE,
+        path="/api/v1/auth/oidc",
+        httponly=True,
+        secure=is_secure,
+        samesite="lax",
+    )
+    return tokens

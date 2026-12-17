@@ -7,6 +7,7 @@ pelo e-mail (case-insensitive) e trocando sessoes via codigo efemero no Redis.
 import base64
 from datetime import timedelta
 import hashlib
+import hmac
 import json
 import secrets
 from urllib.parse import urlencode, urlsplit
@@ -29,6 +30,7 @@ from app.schemas.auth import TokenResponse
 
 OIDC_STATE_PREFIX = "sgi:oidc:state:"
 OIDC_EXCHANGE_PREFIX = "sgi:oidc:exchange:"
+OIDC_NONCE_COOKIE = "sgi_oidc_nonce"
 OIDC_STATE_TTL = 300
 OIDC_EXCHANGE_TTL = 60
 
@@ -52,7 +54,7 @@ def _pkce_challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
-async def build_oidc_login_url() -> str:
+async def build_oidc_login_url() -> tuple[str, str]:
     if not is_oidc_enabled():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -61,13 +63,14 @@ async def build_oidc_login_url() -> str:
 
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
+    login_nonce = secrets.token_urlsafe(32)
     challenge = _pkce_challenge(verifier)
 
     redis = await get_redis()
     await redis.setex(
         f"{OIDC_STATE_PREFIX}{state}",
         OIDC_STATE_TTL,
-        json.dumps({"code_verifier": verifier}),
+        json.dumps({"code_verifier": verifier, "login_nonce": login_nonce}),
     )
 
     authorize_url = f"{_origin(settings.OIDC_ISSUER_URL or '')}/application/o/authorize/"
@@ -82,10 +85,15 @@ async def build_oidc_login_url() -> str:
             "code_challenge_method": "S256",
         }
     )
-    return f"{authorize_url}?{params}"
+    return f"{authorize_url}?{params}", login_nonce
 
 
-async def handle_oidc_callback(db: AsyncSession, code: str, state: str) -> str:
+async def handle_oidc_callback(
+    db: AsyncSession,
+    code: str,
+    state: str,
+    login_nonce: str | None,
+) -> str:
     """Valida callback OIDC, vincula/cria User preservando dados e retorna exchange_code efemero."""
     if not is_oidc_enabled():
         raise HTTPException(
@@ -95,15 +103,22 @@ async def handle_oidc_callback(db: AsyncSession, code: str, state: str) -> str:
 
     redis = await get_redis()
     state_key = f"{OIDC_STATE_PREFIX}{state}"
-    raw_state = await redis.get(state_key)
-    await redis.delete(state_key)
+    raw_state = await redis.getdel(state_key)
     if not raw_state:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Estado de autenticacao invalido ou expirado.",
         )
 
-    verifier = json.loads(raw_state)["code_verifier"]
+    state_data = json.loads(raw_state)
+    expected_nonce = str(state_data.get("login_nonce") or "")
+    if not login_nonce or not expected_nonce or not hmac.compare_digest(login_nonce, expected_nonce):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Sessao de navegador invalida para concluir o login.",
+        )
+
+    verifier = state_data["code_verifier"]
     internal_issuer = settings.OIDC_INTERNAL_ISSUER_URL or settings.OIDC_ISSUER_URL or ""
     public_host = urlsplit(settings.OIDC_ISSUER_URL or "").netloc
     token_url = f"{_origin(internal_issuer)}/application/o/token/"
@@ -179,6 +194,11 @@ async def handle_oidc_callback(db: AsyncSession, code: str, state: str) -> str:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="A conta autenticada nao possui e-mail configurado.",
         )
+    if claims.get("email_verified") is not True:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="O e-mail da conta precisa estar verificado para acessar o SGI.",
+        )
 
     # Vincula ao usuario existente pelo e-mail (zero perda de carteiras/historico!)
     user = (
@@ -210,24 +230,35 @@ async def handle_oidc_callback(db: AsyncSession, code: str, state: str) -> str:
     await redis.setex(
         f"{OIDC_EXCHANGE_PREFIX}{exchange_code}",
         OIDC_EXCHANGE_TTL,
-        json.dumps({"user_id": user.id}),
+        json.dumps({"user_id": user.id, "login_nonce": expected_nonce}),
     )
     return exchange_code
 
 
-async def exchange_oidc_code(db: AsyncSession, exchange_code: str) -> TokenResponse:
-    """Consome exchange_code efemero e retorna TokenResponse (respeitando MFA TOTP interno)."""
+async def exchange_oidc_code(
+    db: AsyncSession,
+    exchange_code: str,
+    login_nonce: str | None,
+) -> TokenResponse:
+    """Consome exchange_code efemero atomicamente e retorna TokenResponse (respeitando MFA TOTP)."""
     redis = await get_redis()
     key = f"{OIDC_EXCHANGE_PREFIX}{exchange_code}"
-    raw = await redis.get(key)
-    await redis.delete(key)
+    raw = await redis.getdel(key)
     if not raw:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Codigo de sessao invalido ou expirado.",
         )
 
-    user_id = int(json.loads(raw)["user_id"])
+    exchange_data = json.loads(raw)
+    expected_nonce = str(exchange_data.get("login_nonce") or "")
+    if not login_nonce or not expected_nonce or not hmac.compare_digest(login_nonce, expected_nonce):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sessao de navegador invalida para concluir o login.",
+        )
+
+    user_id = int(exchange_data["user_id"])
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if not user or not user.is_active:
         raise HTTPException(
