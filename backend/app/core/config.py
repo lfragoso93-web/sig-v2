@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     OIDC_CLIENT_ID: Optional[str] = None
     OIDC_CLIENT_SECRET: Optional[str] = None
     OIDC_REDIRECT_URI: Optional[str] = None
+    CONSOLE_BRIDGE_SECRET: Optional[str] = None
 
     # AI / LLM Support (optional providers configurable via .env or SuperAdmin panel)
     GEMINI_API_KEY: Optional[str] = None

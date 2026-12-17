@@ -1,6 +1,8 @@
-from fastapi import Depends, HTTPException, status
+import hmac
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import decode_token
 from app.core.token_blacklist import (
@@ -8,8 +10,8 @@ from app.core.token_blacklist import (
     is_token_revoked_by_cutoff,
     is_user_session_revoked,
 )
-from app.models.user import User
-from sqlalchemy import select
+from app.models.user import User, UserRole
+from sqlalchemy import func, select
 
 # HTTPBearer lê o header Authorization: Bearer <token> diretamente,
 # sem depender do fluxo OAuth2 form-data. Funciona no Swagger (HTTPBearer scheme)
@@ -19,6 +21,7 @@ _bearer = HTTPBearer(auto_error=False)
 
 
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
     db: AsyncSession = Depends(get_db),
 ) -> User:
@@ -27,6 +30,34 @@ async def get_current_user(
         detail="Token inválido ou expirado",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+    # Ponte segura Server-to-Server do Console Super Admin (rede privada Docker)
+    bridge_secret = (settings.CONSOLE_BRIDGE_SECRET or "").strip()
+    req_secret = request.headers.get("x-console-bridge-secret", "")
+    if bridge_secret and req_secret and hmac.compare_digest(req_secret, bridge_secret):
+        admin_email = (request.headers.get("x-console-admin-email") or "").strip().lower()
+        if admin_email:
+            res = await db.execute(
+                select(User).where(
+                    func.lower(User.email) == admin_email,
+                    User.is_active.is_(True),
+                    User.role == UserRole.SUPERADMIN,
+                )
+            )
+            admin_user = res.scalar_one_or_none()
+            if admin_user:
+                return admin_user
+        # Fallback: primeiro superadmin ativo caso e-mail do Authentik difira do superadmin SGI
+        res = await db.execute(
+            select(User)
+            .where(User.is_active.is_(True), User.role == UserRole.SUPERADMIN)
+            .order_by(User.id)
+            .limit(1)
+        )
+        fallback_admin = res.scalar_one_or_none()
+        if fallback_admin:
+            return fallback_admin
+        raise credentials_exception
 
     if not credentials or not credentials.credentials:
         raise credentials_exception
