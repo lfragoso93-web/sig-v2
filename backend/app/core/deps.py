@@ -1,5 +1,5 @@
 import hmac
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
@@ -21,9 +21,10 @@ _bearer = HTTPBearer(auto_error=False)
 
 
 async def get_current_user(
-    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
     db: AsyncSession = Depends(get_db),
+    x_console_bridge_secret: str | None = Header(default=None, alias="X-Console-Bridge-Secret"),
+    x_console_admin_email: str | None = Header(default=None, alias="X-Console-Admin-Email"),
 ) -> User:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -33,9 +34,13 @@ async def get_current_user(
 
     # Ponte segura Server-to-Server do Console Super Admin (rede privada Docker)
     bridge_secret = (settings.CONSOLE_BRIDGE_SECRET or "").strip()
-    req_secret = request.headers.get("x-console-bridge-secret", "")
+    req_secret = x_console_bridge_secret if isinstance(x_console_bridge_secret, str) else ""
     if bridge_secret and req_secret and hmac.compare_digest(req_secret, bridge_secret):
-        admin_email = (request.headers.get("x-console-admin-email") or "").strip().lower()
+        admin_email = (
+            x_console_admin_email.strip().lower()
+            if isinstance(x_console_admin_email, str)
+            else ""
+        )
         if admin_email:
             res = await db.execute(
                 select(User).where(

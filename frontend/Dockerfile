@@ -25,6 +25,7 @@ FROM nginx:1.31.0-alpine AS runtime
 # porta 80 é habilitado pelo sysctl net.ipv4.ip_unprivileged_port_start=80.
 RUN apk upgrade --no-cache \
     && apk add --no-cache \
+        'busybox>=1.37.0-r32' \
         'libexpat>=2.8.5-r0' \
         'pcre2>=10.49-r0' \
     && rm /etc/nginx/conf.d/default.conf \
