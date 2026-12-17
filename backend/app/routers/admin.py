@@ -1155,7 +1155,9 @@ async def admin_whatsapp_sgi_summary(
 
     total_market = 0.0
     total_cost = 0.0
-    by_ticker: dict[str, dict[str, float]] = {}
+    priced_count = 0
+    unpriced_count = 0
+    by_ticker: dict[str, dict[str, Any]] = {}
     for p in portfolios:
         groups = await get_portfolio_positions(db, p.id, target_user.id)
         for group in groups:
@@ -1163,21 +1165,35 @@ async def admin_whatsapp_sgi_summary(
                 qty = float(pos.get("quantity") or 0.0)
                 if qty <= 0:
                     continue
-                cur_val = float(pos.get("current_value") or 0.0)
+                raw_cur = pos.get("current_value")
                 inv_val = float(pos.get("invested_value") or 0.0)
-                total_market += cur_val
                 total_cost += inv_val
                 ticker = str(pos.get("ticker") or "ATIVO")
                 agg = by_ticker.setdefault(
-                    ticker, {"quantity": 0.0, "total_invested": 0.0, "current_value": 0.0}
+                    ticker,
+                    {
+                        "quantity": 0.0,
+                        "total_invested": 0.0,
+                        "current_value": 0.0,
+                        "has_price": False,
+                    },
                 )
                 agg["quantity"] += qty
                 agg["total_invested"] += inv_val
-                agg["current_value"] += cur_val
+                if raw_cur is not None:
+                    cur_val = float(raw_cur)
+                    total_market += cur_val
+                    agg["current_value"] += cur_val
+                    agg["has_price"] = True
+                    priced_count += 1
+                else:
+                    unpriced_count += 1
 
     ranked = sorted(
         by_ticker.items(),
-        key=lambda kv: kv[1]["current_value"] or kv[1]["total_invested"],
+        key=lambda kv: (
+            kv[1]["current_value"] if kv[1]["has_price"] else kv[1]["total_invested"]
+        ),
         reverse=True,
     )[:5]
 
@@ -1186,13 +1202,16 @@ async def admin_whatsapp_sgi_summary(
         "user_name": target_user.name,
         "portfolios_count": len(portfolios),
         "portfolio_names": [p.name for p in portfolios[:5]],
-        "total_market_value": round(total_market, 2),
+        "total_market_value": round(total_market, 2) if priced_count > 0 else None,
         "total_cost_basis": round(total_cost, 2),
+        "valuation_complete": unpriced_count == 0,
+        "unpriced_positions_count": unpriced_count,
         "top_positions": [
             {
                 "ticker": ticker,
                 "quantity": round(vals["quantity"], 6),
-                "total_invested": round(vals["current_value"] or vals["total_invested"], 2),
+                "total_invested": round(vals["total_invested"], 2),
+                "current_value": round(vals["current_value"], 2) if vals["has_price"] else None,
             }
             for ticker, vals in ranked
         ],
