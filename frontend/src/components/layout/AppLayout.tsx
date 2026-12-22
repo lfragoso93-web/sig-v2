@@ -23,7 +23,7 @@ export default function AppLayout() {
   const navigationType = useNavigationType()
 
   useEffect(() => {
-    document.title = 'SGI - Sistema de Gestão de Investimentos'
+    document.title = 'SG Investimentos — SGI'
   }, [])
 
   // Atalho de produtividade global: Alt+N abre o modal de Novo Lançamento

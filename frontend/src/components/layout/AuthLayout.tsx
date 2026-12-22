@@ -18,7 +18,7 @@ export default function AuthLayout() {
         </div>
 
         <p className="auth-footer-note">
-          SGI &mdash; Sistema de Gestão de Investimentos
+          SG Investimentos (SGI)
         </p>
       </div>
     </div>
