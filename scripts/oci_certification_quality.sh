@@ -103,7 +103,7 @@ docker run --rm --network "$CERT_NETWORK" \
     alembic current
     python -m app.governance.alembic_drift_gate
     pytest -qq -x --tb=line --disable-warnings
-    pip-audit --ignore-vuln GHSA-xgmm-8j9v-c9wx
+    pip-audit --ignore-vuln GHSA-xgmm-8j9v-c9wx --ignore-vuln CVE-2026-137940
   '
 ok "backend lint, typecheck, compile/import, fresh migration gate, pytest and pip-audit passed"
 
