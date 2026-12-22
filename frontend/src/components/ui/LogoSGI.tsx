@@ -1,9 +1,9 @@
 /**
- * LogoSGI — marca visual do SGI
+ * LogoSGI — marca visual do SG Investimentos (SGI)
  *
  * Variantes:
  *   <LogoSGI size={24} iconOnly />          → só ícone (favicon/sidebar colapsada)
- *   <LogoSGI size={26} />                   → ícone + wordmark (sidebar desktop)
+ *   <LogoSGI size={26} />                   → ícone + wordmark (topbar desktop)
  *   <LogoSGI size={40} variant="auth" />    → ícone grande + nome + subtítulo (login)
  */
 
@@ -29,8 +29,8 @@ export default function LogoSGI({
   return (
     <span
       className={`inline-flex items-center select-none ${className ?? ''}`}
-      style={{ gap: Math.round(8 * r) }}
-      aria-label="SGI - Sistema de Gestão de Investimentos"
+      style={{ gap: Math.round(9 * r) }}
+      aria-label="SG Investimentos (SGI)"
     >
       {/* ── Ícone ────────────────────────────────────────────── */}
       <svg
@@ -42,30 +42,33 @@ export default function LogoSGI({
         aria-hidden="true"
         style={{ flexShrink: 0 }}
       >
-        {/* Fundo com cantos arredondados — teal sólido */}
-        <rect width="32" height="32" rx="8" fill="var(--color-primary)" />
+        <defs>
+          <linearGradient id="sgiLogoGrad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#01696f" />
+            <stop offset="100%" stopColor="#3f8f9b" />
+          </linearGradient>
+        </defs>
 
-        {/* Barras de fundo: representam volume / base de dados */}
-        <rect x="5"  y="20" width="4" height="7"  rx="1.5" fill="white" opacity="0.22" />
-        <rect x="11" y="15" width="4" height="12" rx="1.5" fill="white" opacity="0.22" />
-        <rect x="17" y="11" width="4" height="16" rx="1.5" fill="white" opacity="0.22" />
-        <rect x="23" y="7"  width="4" height="20" rx="1.5" fill="white" opacity="0.22" />
+        {/* Fundo com cantos arredondados — degradê teal do ecossistema SG */}
+        <rect width="32" height="32" rx="8" fill="url(#sgiLogoGrad)" />
 
-        {/* Linha de tendência ascendente — destaque principal */}
+        {/* Barras de fundo em menta suave */}
+        <rect x="6"    y="19"   width="3.8" height="7"    rx="1.4" fill="#9FE5EC" opacity="0.4" />
+        <rect x="11.5" y="15"   width="3.8" height="11"   rx="1.4" fill="#9FE5EC" opacity="0.5" />
+        <rect x="17"   y="11.5" width="3.8" height="14.5" rx="1.4" fill="#9FE5EC" opacity="0.6" />
+        <rect x="22.5" y="8"    width="3.8" height="18"   rx="1.4" fill="#9FE5EC" opacity="0.4" />
+
+        {/* Linha de tendência ascendente */}
         <polyline
-          points="5,23 11,17 17,13 23,9"
-          stroke="white"
-          strokeWidth="2"
+          points="6.5,21.5 12.5,16 17.5,13 24,8.5"
+          stroke="#FFFFFF"
+          strokeWidth="2.2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          opacity="0.95"
         />
 
         {/* Ponto de destaque no pico */}
-        <circle cx="23" cy="9" r="2.2" fill="white" />
-
-        {/* Ponto inicial da linha */}
-        <circle cx="5" cy="23" r="1.4" fill="white" opacity="0.6" />
+        <circle cx="24" cy="8.5" r="2.3" fill="#FFFFFF" />
       </svg>
 
       {/* ── Wordmark ─────────────────────────────────────────── */}
@@ -74,23 +77,29 @@ export default function LogoSGI({
           style={{
             display:       'flex',
             flexDirection: 'column',
-            lineHeight:    1,
+            lineHeight:    1.05,
             gap:           isAuth ? Math.round(4 * r) : 0,
           }}
         >
-          {/* Nome principal */}
           <span
             style={{
-              fontSize:      isAuth ? Math.round(20 * r) : Math.round(13 * r),
+              fontSize:      isAuth ? Math.round(18 * r) : Math.round(13.5 * r),
               fontWeight:    700,
               letterSpacing: '-0.02em',
               color:         'var(--color-text)',
+              whiteSpace:    'nowrap',
             }}
           >
-            SGI
+            {isAuth ? (
+              'SG Investimentos'
+            ) : (
+              <>
+                <span className="sm:hidden">SGI</span>
+                <span className="hidden sm:inline">SG Investimentos</span>
+              </>
+            )}
           </span>
 
-          {/* Subtítulo — apenas na variante auth */}
           {isAuth && (
             <span
               style={{
@@ -100,7 +109,7 @@ export default function LogoSGI({
                 letterSpacing: '0.01em',
               }}
             >
-              Sistema de Gestão de Investimentos
+              Gestão de Carteiras &amp; Patrimônio · SGI
             </span>
           )}
         </span>

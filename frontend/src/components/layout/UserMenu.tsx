@@ -208,7 +208,7 @@ export default function UserMenu() {
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-3)' }}>
                   <Wallet size={14} style={{ color: 'var(--color-primary)', flexShrink: 0 }} />
-                  SGF Finanças
+                  SG Finanças Pessoais
                 </span>
                 <ExternalLink size={12} style={{ color: 'var(--color-text-muted)' }} />
               </a>
