@@ -1117,13 +1117,13 @@ async def admin_deduplicate_dividends(
     return report
 
 
-@router.get("/whatsapp/sgi-summary", response_model=dict)
-async def admin_whatsapp_sgi_summary(
+@router.get("/bridge/sgi-summary", response_model=dict)
+async def admin_bridge_sgi_summary(
     email: str = Query(..., min_length=3, max_length=255),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_superadmin),
 ):
-    """Resumo read-only das carteiras de um usuario para o Bot WhatsApp compartilhado."""
+    """Resumo read-only das carteiras de um usuario para integracao SGF <-> SGI."""
     from sqlalchemy import func as sa_func
     from app.models.portfolio import Portfolio
     from app.services.portfolio_service import get_portfolio_positions

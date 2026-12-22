@@ -239,7 +239,8 @@ jobs:
       - name: Python dependency audit (pip-audit)
         run: |
           pip install -r backend/requirements.txt pip-audit
-          pip-audit --ignore-vuln GHSA-xgmm-8j9v-c9wx
+          # CVE-2026-137940: upstream Pillow ImageMath int-div DoS (no PyPI fix yet; ImageMath unused in SGI)
+          pip-audit --ignore-vuln GHSA-xgmm-8j9v-c9wx --ignore-vuln CVE-2026-137940
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
