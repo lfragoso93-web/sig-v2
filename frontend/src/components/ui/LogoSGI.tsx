@@ -90,7 +90,14 @@ export default function LogoSGI({
               whiteSpace:    'nowrap',
             }}
           >
-            SG Investimentos
+            {isAuth ? (
+              'SG Investimentos'
+            ) : (
+              <>
+                <span className="sm:hidden">SGI</span>
+                <span className="hidden sm:inline">SG Investimentos</span>
+              </>
+            )}
           </span>
 
           {isAuth && (
