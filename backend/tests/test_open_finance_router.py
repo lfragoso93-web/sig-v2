@@ -32,7 +32,7 @@ def test_resolve_import_ticker():
     assert _resolve_import_ticker(code="pomo4 ", name="Marcopolo", asset_type="ACAO", due_date=None) == "POMO4"
     assert (
         _resolve_import_ticker(
-            code=None,
+            code="BRSTNCNAP088",
             name="Tesouro Renda+ Aposentadoria Extra 2065",
             asset_type="TESOURO_DIRETO",
             due_date="2084-12-15",

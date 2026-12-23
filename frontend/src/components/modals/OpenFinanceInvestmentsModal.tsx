@@ -89,10 +89,13 @@ export default function OpenFinanceInvestmentsModal({ onClose }: { onClose: () =
     : 'https://sgf.lfconsultoria.dpdns.org'
 
   const { data, isLoading, isFetching, isError, refetch } = useQuery<OpenFinanceInvestmentsResponse>({
-    queryKey: ['sgi-open-finance-investments', includeInactive],
+    queryKey: ['sgi-open-finance-investments', includeInactive, effectivePortfolioId],
     queryFn: async () => {
       const { data: resp } = await api.get('/open-finance/investments', {
-        params: { include_inactive: includeInactive },
+        params: {
+          include_inactive: includeInactive,
+          ...(effectivePortfolioId ? { portfolio_id: effectivePortfolioId } : {}),
+        },
       })
       return resp
     },
@@ -462,7 +465,11 @@ export default function OpenFinanceInvestmentsModal({ onClose }: { onClose: () =
                     <span style={{ color: 'var(--color-text-muted)' }}>Carteira de destino:</span>
                     <select
                       value={effectivePortfolioId ?? ''}
-                      onChange={(e) => setTargetPortfolioId(Number(e.target.value))}
+                      onChange={(e) => {
+                        setTargetPortfolioId(Number(e.target.value))
+                        setSelectedIds(new Set())
+                        setImportFeedback(null)
+                      }}
                       style={{
                         padding: '4px 8px',
                         borderRadius: 'var(--radius-md)',

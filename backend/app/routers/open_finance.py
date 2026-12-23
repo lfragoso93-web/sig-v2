@@ -71,12 +71,14 @@ def _resolve_import_ticker(
     asset_type: str,
     due_date: Optional[str],
 ) -> str:
+    cleaned_name = re.sub(r"\s+", " ", (name or "").strip().upper())
+    # No Open Finance (Pluggy), Tesouro Direto traz o ISIN (ex.: BRSTNCNAP0E3) em `code`.
+    # O catálogo canônico do SGI resolve Tesouro Direto pelo nome do título, nunca pelo ISIN.
+    if asset_type == "TESOURO_DIRETO":
+        return cleaned_name[:80] or "TESOURO DIRETO"
     cleaned_code = (code or "").strip().upper()
     if cleaned_code:
         return cleaned_code[:40]
-    cleaned_name = re.sub(r"\s+", " ", (name or "").strip().upper())
-    if asset_type == "TESOURO_DIRETO":
-        return cleaned_name[:60] or "TESOURO DIRETO"
     safe = re.sub(r"[^A-Z0-9\s\-]", "", cleaned_name).strip()
     if due_date and len(due_date) >= 4:
         suffix = f" {due_date[:4]}"
@@ -117,6 +119,7 @@ class OpenFinanceImportRequest(BaseModel):
 @router.get("/investments")
 async def list_open_finance_investments(
     include_inactive: bool = Query(False),
+    portfolio_id: Optional[int] = Query(None, gt=0),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
@@ -161,14 +164,15 @@ async def list_open_finance_investments(
             "items": [],
         }
 
-    # Tickers e marcadores [OpenFinance:<id>] já presentes nas carteiras ativas do usuário
-    sgi_rows = (
-        await db.execute(
-            select(Transaction.ticker, Transaction.notes)
-            .join(Portfolio, Portfolio.id == Transaction.portfolio_id)
-            .where(Portfolio.user_id == current_user.id, Portfolio.is_active.is_(True))
-        )
-    ).all()
+    # Tickers e marcadores [OpenFinance:<id>] já presentes na carteira alvo (ou em todas ativas)
+    tx_stmt = (
+        select(Transaction.ticker, Transaction.notes)
+        .join(Portfolio, Portfolio.id == Transaction.portfolio_id)
+        .where(Portfolio.user_id == current_user.id, Portfolio.is_active.is_(True))
+    )
+    if portfolio_id is not None:
+        tx_stmt = tx_stmt.where(Portfolio.id == portfolio_id)
+    sgi_rows = (await db.execute(tx_stmt)).all()
     sgi_tickers = {str(r[0]).strip().upper() for r in sgi_rows if r[0]}
     imported_external_ids: set[str] = set()
     for _, note in sgi_rows:
