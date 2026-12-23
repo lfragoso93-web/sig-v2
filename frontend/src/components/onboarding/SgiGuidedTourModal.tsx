@@ -61,8 +61,8 @@ const SGI_TOUR_STEPS: TourStep[] = [
     description:
       'Compare a rentabilidade ponderada pelo tempo (TWR) da sua carteira contra CDI, IPCA e IBOVESPA, identifique desvios de alocação e acompanhe a evolução mensal do seu patrimônio.',
     tip: 'A rentabilidade TWR elimina o efeito dos aportes e mostra o desempenho real das suas escolhas.',
-    route: '/carteira/analises',
-    routeLabel: 'Explorar Análises',
+    route: '/carteira/rentabilidade',
+    routeLabel: 'Ver Rentabilidade',
     icon: BarChart3,
   },
   {
@@ -81,8 +81,8 @@ const SGI_TOUR_STEPS: TourStep[] = [
     description:
       'Explore indicadores fundamentalistas de ativos no Catálogo, compare empresas lado a lado nas Ferramentas e utilize os resumos de IA para entender melhor sua diversificação e riscos.',
     tip: 'As análises de IA têm caráter educacional e informativo — nunca substituem sua própria análise.',
-    route: '/carteira/ferramentas',
-    routeLabel: 'Abrir Ferramentas',
+    route: '/carteira/ferramentas/comparador',
+    routeLabel: 'Abrir Comparador',
     icon: Bot,
   },
   {
@@ -135,6 +135,7 @@ export default function SgiGuidedTourModal({ open, onClose }: Props) {
   const handleGoToRoute = () => {
     if (step.route) {
       navigate(step.route)
+      onClose()
     }
   }
 
