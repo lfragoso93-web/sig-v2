@@ -10,7 +10,7 @@ on:
   pull_request:
     branches: ["main"]
   push:
-    branches: ["main", "stable-15jun"]
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:

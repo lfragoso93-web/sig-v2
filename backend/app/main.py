@@ -32,6 +32,7 @@ from app.routers import (
     goals,
     help_chat,
     irpf,
+    open_finance,
     performance,
     public_assets,
     portfolios,
@@ -257,6 +258,7 @@ app.include_router(prices.router,          prefix=f"{PREFIX}/prices",       tags
 
 app.include_router(irpf.router,            prefix=f"{PREFIX}/portfolios",   tags=["irpf"])
 app.include_router(irpf.router,            prefix=f"{PREFIX}/irpf",         tags=["irpf"])
+app.include_router(open_finance.router,    prefix=f"{PREFIX}/open-finance", tags=["open-finance"])
 
 
 @app.get("/health", tags=["health"])
