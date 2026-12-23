@@ -166,10 +166,10 @@ async def list_open_finance_investments(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Busca investimentos do usuário via ponte interna do SGF (Meu Pluggy)."""
-    if not getattr(current_user, "email_verified", False):
+    if not current_user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Verifique seu e-mail antes de consultar o Open Finance.",
+            detail="Conta inativa não pode consultar o Open Finance.",
         )
 
     bridge_secret = (settings.CONSOLE_BRIDGE_SECRET or "").strip()
