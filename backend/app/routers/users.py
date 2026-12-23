@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +13,15 @@ from app.core.security import (
 )
 from app.core.token_blacklist import revoke_user_sessions
 from app.models.user import User
-from app.schemas.user import UserPasswordUpdate, UserResponse, UserUpdate
+from app.schemas.user import (
+    CURRENT_RESPONSIBILITY_VERSION,
+    CURRENT_TERMS_VERSION,
+    LegalAcceptanceRequest,
+    TourStatusUpdate,
+    UserPasswordUpdate,
+    UserResponse,
+    UserUpdate,
+)
 from app.schemas.auth import MessageResponse
 from app.services.audit_log_service import AuditLogService
 from app.services.email_service import (
@@ -119,6 +128,73 @@ async def complete_onboarding(
 ):
     """Marca o onboarding do usuario autenticado como concluido."""
     return await update_user(db, current_user.id, UserUpdate(onboarding_completed=True))
+
+
+@router.post("/me/legal-acceptance", response_model=UserResponse)
+async def accept_legal_terms(
+    request: Request,
+    data: LegalAcceptanceRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Registra o aceite obrigatorio do Termo de Uso e do Termo de Responsabilidades."""
+    if not data.accepted_terms or not data.accepted_responsibility:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "E obrigatorio aceitar tanto o Termo de Uso quanto o Termo de "
+                "Responsabilidades para utilizar o sistema."
+            ),
+        )
+
+    now_utc = datetime.now(timezone.utc)
+    terms_ver = (data.terms_version or CURRENT_TERMS_VERSION).strip()[:32]
+    resp_ver = (data.responsibility_version or CURRENT_RESPONSIBILITY_VERSION).strip()[:32]
+
+    current_user.terms_accepted_at = now_utc
+    current_user.terms_version = terms_ver
+    current_user.responsibility_accepted_at = now_utc
+    current_user.responsibility_version = resp_ver
+
+    try:
+        ip_address = get_client_ip(request)
+    except Exception:
+        ip_address = request.client.host if request.client else None
+    user_agent = request.headers.get("User-Agent")
+
+    try:
+        await AuditLogService.log_action(
+            db=db,
+            user_id=current_user.id,
+            action="ACCEPT_LEGAL_TERMS",
+            resource_type="UserLegalAcceptance",
+            resource_id=current_user.id,
+            new_values={
+                "terms_version": terms_ver,
+                "responsibility_version": resp_ver,
+                "accepted_at": now_utc.isoformat(),
+            },
+            ip_address=ip_address,
+            user_agent=user_agent[:500] if user_agent else None,
+            status="SUCCESS",
+        )
+    except Exception as exc:
+        logger.warning("Falha ao registrar audit_log de aceite legal: %s", exc)
+
+    await db.commit()
+    await db.refresh(current_user)
+    return current_user
+
+
+@router.patch("/me/tour", response_model=UserResponse)
+async def update_tour_status(
+    data: TourStatusUpdate | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Atualiza o status de conclusao do tour guiado de primeiro acesso."""
+    completed = data.completed if data is not None else True
+    return await update_user(db, current_user.id, UserUpdate(tour_completed=completed))
 
 
 @router.delete("/me", response_model=MessageResponse, status_code=status.HTTP_200_OK)

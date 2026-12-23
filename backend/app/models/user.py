@@ -1,6 +1,7 @@
+from datetime import datetime
 from typing import TYPE_CHECKING
 import enum
-from sqlalchemy import Boolean, Enum as SAEnum, Float, String
+from sqlalchemy import Boolean, DateTime, Enum as SAEnum, Float, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 from app.models.base import TimestampMixin
@@ -33,6 +34,23 @@ class User(Base, TimestampMixin):
     onboarding_completed: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False, server_default="false"
     )
+    tour_completed: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False, server_default="false"
+    )
+
+    # Aceite auditavel de Termo de Uso e Termo de Responsabilidades
+    terms_accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    terms_version: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    responsibility_accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    responsibility_version: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
 
     # Autenticacao Federada (OAuth 2.0)
     auth_provider: Mapped[str] = mapped_column(
@@ -64,6 +82,13 @@ class User(Base, TimestampMixin):
     portfolios: Mapped[list["Portfolio"]] = relationship(
         "Portfolio", back_populates="user", cascade="all, delete-orphan"
     )
+
+    @property
+    def requires_legal_acceptance(self) -> bool:
+        return (
+            self.terms_accepted_at is None
+            or self.responsibility_accepted_at is None
+        )
 
     def __repr__(self) -> str:
         return f"<User id={self.id} email={self.email} role={self.role}>"

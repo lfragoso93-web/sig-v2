@@ -1,26 +1,53 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useRef } from 'react'
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigationType } from 'react-router-dom'
 import { useAppStore } from '@/store/appStore'
+import { useAuth } from '@/contexts/AuthContext'
 import Sidebar from './Sidebar'
 import Topbar from './Topbar'
 import BottomNav from './BottomNav'
 import UpcomingCorporateEventNotice from '@/components/portfolio/UpcomingCorporateEventNotice'
+import LegalAcceptanceModal from '@/components/legal/LegalAcceptanceModal'
+import SgiGuidedTourModal from '@/components/onboarding/SgiGuidedTourModal'
 import ErrorBoundary from '@/components/ui/ErrorBoundary'
 import { findAnchorElement, resolveScrollRestoration } from '@/utils/scrollRestoration'
 
 const AddTransactionModal = lazy(() => import('@/components/modals/AddTransactionModal'))
 
 export default function AppLayout() {
+  const { user } = useAuth()
   const sidebarOpen = useAppStore((s) => s.sidebarOpen)
   const closeSidebar = useAppStore((s) => s.closeSidebar)
   const transactionModalOpen = useAppStore((s) => s.transactionModal.open)
   const openTransactionModal = useAppStore((s) => s.openTransactionModal)
   const closeTransactionModal = useAppStore((s) => s.closeTransactionModal)
+  const [manualLegalOpen, setManualLegalOpen] = useState(false)
+  const [manualTourOpen, setManualTourOpen] = useState(false)
+  const [tourDismissedSession, setTourDismissedSession] = useState(false)
   const overlayRef = useRef<HTMLDivElement>(null)
   const mainRef = useRef<HTMLElement>(null)
   const scrollPositions = useRef(new Map<string, number>())
   const location = useLocation()
   const navigationType = useNavigationType()
+
+  useEffect(() => {
+    const onOpenLegal = () => setManualLegalOpen(true)
+    const onOpenTour = () => setManualTourOpen(true)
+    window.addEventListener('sgi:open-legal', onOpenLegal)
+    window.addEventListener('sgi:open-tour', onOpenTour)
+    return () => {
+      window.removeEventListener('sgi:open-legal', onOpenLegal)
+      window.removeEventListener('sgi:open-tour', onOpenTour)
+    }
+  }, [])
+
+  const needsLegalAcceptance = Boolean(user?.requires_legal_acceptance)
+  const shouldAutoOpenTour = Boolean(
+    user &&
+      !needsLegalAcceptance &&
+      user.tour_completed === false &&
+      !tourDismissedSession &&
+      location.pathname !== '/welcome',
+  )
 
   useEffect(() => {
     document.title = 'SG Investimentos — SGI'
@@ -129,6 +156,20 @@ export default function AppLayout() {
       )}
 
       <UpcomingCorporateEventNotice />
+
+      <LegalAcceptanceModal
+        open={!needsLegalAcceptance && manualLegalOpen}
+        mode="view"
+        onClose={() => setManualLegalOpen(false)}
+      />
+
+      <SgiGuidedTourModal
+        open={!needsLegalAcceptance && (manualTourOpen || shouldAutoOpenTour)}
+        onClose={() => {
+          setManualTourOpen(false)
+          setTourDismissedSession(true)
+        }}
+      />
     </div>
   )
 }

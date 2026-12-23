@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom"
 import { useState, useRef, useEffect } from 'react'
-import { BookOpen, ChevronDown, ExternalLink, FileUp, KeyRound, Landmark, LayoutGrid, LogOut, Settings, Wallet } from 'lucide-react'
+import { BookOpen, ChevronDown, Compass, ExternalLink, FileText, FileUp, KeyRound, Landmark, LayoutGrid, LogOut, Settings, Wallet } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
 import { useAppStore } from '@/store/appStore'
@@ -136,6 +136,44 @@ export default function UserMenu() {
               >
                 <BookOpen size={14} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} />
                 Ajuda
+              </button>
+
+              <button
+                onClick={() => {
+                  setOpen(false)
+                  window.dispatchEvent(new CustomEvent('sgi:open-tour'))
+                }}
+                style={{
+                  width: '100%', display: 'flex', alignItems: 'center',
+                  gap: 'var(--space-3)', padding: 'var(--space-2) var(--space-3)',
+                  borderRadius: 'var(--radius-md)', border: 'none',
+                  background: 'transparent', color: 'var(--color-text)',
+                  fontSize: 'var(--text-xs)', cursor: 'pointer', textAlign: 'left',
+                }}
+                onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-surface-offset)')}
+                onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+              >
+                <Compass size={14} style={{ color: 'var(--color-primary)', flexShrink: 0 }} />
+                Tour pelo Sistema
+              </button>
+
+              <button
+                onClick={() => {
+                  setOpen(false)
+                  window.dispatchEvent(new CustomEvent('sgi:open-legal'))
+                }}
+                style={{
+                  width: '100%', display: 'flex', alignItems: 'center',
+                  gap: 'var(--space-3)', padding: 'var(--space-2) var(--space-3)',
+                  borderRadius: 'var(--radius-md)', border: 'none',
+                  background: 'transparent', color: 'var(--color-text)',
+                  fontSize: 'var(--text-xs)', cursor: 'pointer', textAlign: 'left',
+                }}
+                onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-surface-offset)')}
+                onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+              >
+                <FileText size={14} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} />
+                Termos e Responsabilidades
               </button>
 
               <button

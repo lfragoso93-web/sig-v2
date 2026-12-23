@@ -1,8 +1,15 @@
 import asyncio
+from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
 from app.models.user import User, UserRole
-from app.schemas.user import UserUpdate, UserCreate, UserAdminUpdate
+from app.schemas.user import (
+    CURRENT_RESPONSIBILITY_VERSION,
+    CURRENT_TERMS_VERSION,
+    UserUpdate,
+    UserCreate,
+    UserAdminUpdate,
+)
 from app.core.security import hash_password
 
 
@@ -37,12 +44,25 @@ async def create_user(
     existing = await get_user_by_email(db, data.email)
     if existing:
         raise HTTPException(status_code=400, detail="E-mail já cadastrado")
+    now_utc = datetime.now(timezone.utc)
     user = User(
         name=data.name,
         email=data.email,
         hashed_password=await asyncio.to_thread(hash_password, data.password),
         role=role,
         is_active=True,
+        terms_accepted_at=now_utc if data.accepted_terms else None,
+        terms_version=(
+            (data.terms_version or CURRENT_TERMS_VERSION)[:32]
+            if data.accepted_terms
+            else None
+        ),
+        responsibility_accepted_at=now_utc if data.accepted_responsibility else None,
+        responsibility_version=(
+            (data.responsibility_version or CURRENT_RESPONSIBILITY_VERSION)[:32]
+            if data.accepted_responsibility
+            else None
+        ),
     )
     db.add(user)
     await db.commit()
