@@ -102,10 +102,17 @@ async def test_import_open_finance_investments_deduplicates_and_uses_canonical_w
     )
 
     bg = BackgroundTasks()
-    with patch(
-        "app.routers.open_finance.create_transaction_record",
-        new_callable=AsyncMock,
-    ) as mock_writer:
+    with (
+        patch(
+            "app.routers.open_finance.get_accessible_portfolio",
+            new_callable=AsyncMock,
+            return_value=SimpleNamespace(id=10),
+        ),
+        patch(
+            "app.routers.open_finance.create_transaction_record",
+            new_callable=AsyncMock,
+        ) as mock_writer,
+    ):
         resp = await import_open_finance_investments(
             payload=req,
             background_tasks=bg,

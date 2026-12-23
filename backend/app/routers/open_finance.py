@@ -20,6 +20,7 @@ from app.models.asset import Asset
 from app.models.portfolio import Portfolio
 from app.models.transaction import Transaction
 from app.models.user import User
+from app.repositories.portfolio_access_repository import get_accessible_portfolio
 from app.routers.transactions import _run_snapshot_backfill
 from app.schemas.transaction import TransactionCreate
 from app.services.portfolio_service import invalidate_portfolio_cache
@@ -165,6 +166,12 @@ async def list_open_finance_investments(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Busca investimentos do usuário via ponte interna do SGF (Meu Pluggy)."""
+    if not getattr(current_user, "email_verified", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Verifique seu e-mail antes de consultar o Open Finance.",
+        )
+
     bridge_secret = (settings.CONSOLE_BRIDGE_SECRET or "").strip()
     if not bridge_secret:
         return {
@@ -320,8 +327,16 @@ async def import_open_finance_investments(
         portfolio_id=payload.portfolio_id,
         permissions=frozenset({WRITE_PORTFOLIO_TRANSACTIONS}),
     )
+    try:
+        await get_accessible_portfolio(
+            db,
+            access,
+            required_permission=WRITE_PORTFOLIO_TRANSACTIONS,
+        )
+    except PortfolioAccessDenied as exc:
+        raise HTTPException(status_code=404, detail="Carteira não encontrada.") from exc
 
-    # Deduplicação por [OpenFinance:<external_id>] já gravado na carteira
+    # Deduplicação por [OpenFinance:<external_id>] já gravado na carteira autorizada
     existing_notes_rows = (
         await db.execute(
             select(Transaction.notes).where(
@@ -358,7 +373,8 @@ async def import_open_finance_investments(
             db, ticker=ticker, mapped_type=asset_type
         )
 
-        total_value = item.amount if item.amount > 0 else item.balance
+        used_principal = item.amount > 0
+        total_value = item.amount if used_principal else item.balance
         if asset_type == "RENDA_FIXA":
             quantity = 1.0
             price = round(total_value, 2)
@@ -366,8 +382,13 @@ async def import_open_finance_investments(
             quantity = float(item.quantity)
             price = round(total_value / quantity, 6) if total_value > 0 else 0.0
         else:
-            quantity = 1.0
-            price = round(total_value, 2)
+            errors.append(
+                {
+                    "name": item.name,
+                    "detail": "Quantidade ausente para ativo negociado por cota/unidade.",
+                }
+            )
+            continue
 
         if quantity <= 0 or price <= 0:
             errors.append(
@@ -378,7 +399,8 @@ async def import_open_finance_investments(
             )
             continue
 
-        tx_date = _parse_iso_date(item.issue_date) or DateType.today()
+        # Evita retroagir saldo atual (já rentabilizado) para uma data histórica de emissão
+        tx_date = (_parse_iso_date(item.issue_date) if used_principal else None) or DateType.today()
         inst_part = f" ({item.institution})" if item.institution else ""
         rate_part = (
             f" · {item.rate}% {item.rate_type or ''}".strip()
@@ -416,9 +438,14 @@ async def import_open_finance_investments(
                 earliest_date = tx_date
         except PortfolioAccessDenied as exc:
             raise HTTPException(status_code=404, detail="Carteira não encontrada.") from exc
-        except TransactionWriteError as exc:
+        except TransactionWriteError:
             await db.rollback()
-            errors.append({"name": item.name, "detail": str(exc)})
+            errors.append(
+                {
+                    "name": item.name,
+                    "detail": "Não foi possível importar este ativo (verifique o catálogo ou os dados do título).",
+                }
+            )
 
     if imported_count > 0 and earliest_date is not None:
         background_tasks.add_task(
