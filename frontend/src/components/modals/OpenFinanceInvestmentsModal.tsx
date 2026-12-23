@@ -59,6 +59,21 @@ const TYPE_LABELS: Record<string, string> = {
   OTHER: 'Outros',
 }
 
+const SGI_TYPE_LABELS: Record<string, string> = {
+  ACAO: 'Ação',
+  FII: 'FII',
+  BDR: 'BDR',
+  ETF_NACIONAL: 'ETF Nacional',
+  ETF_INTERNACIONAL: 'ETF Int.',
+  TESOURO_DIRETO: 'Tesouro Direto',
+  RENDA_FIXA: 'Renda Fixa',
+  OUTRO: 'Outros',
+}
+
+function isSubscriptionRight(code: string | null) {
+  return Boolean(code && /^[A-Z]{4}(12|13|14|15)$/.test(code.trim().toUpperCase()))
+}
+
 function fmtBRL(v: number) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v)
 }
@@ -160,7 +175,10 @@ export default function OpenFinanceInvestmentsModal({ onClose }: { onClose: () =
   )
 
   const importableFiltered = useMemo(
-    () => filteredItems.filter((it) => it.is_active && it.balance > 0 && !it.in_sgi_portfolio),
+    () =>
+      filteredItems.filter(
+        (it) => it.is_active && it.balance > 0 && !it.in_sgi_portfolio && !isSubscriptionRight(it.code)
+      ),
     [filteredItems]
   )
 
@@ -628,7 +646,7 @@ export default function OpenFinanceInvestmentsModal({ onClose }: { onClose: () =
                             </div>
                           </td>
                           <td style={{ padding: '8px 6px', color: 'var(--color-text-muted)' }}>
-                            {TYPE_LABELS[it.type] ?? it.type}
+                            {SGI_TYPE_LABELS[it.sgi_asset_type] ?? TYPE_LABELS[it.type] ?? it.type}
                           </td>
                           <td style={{ padding: '8px 6px', textAlign: 'right' }}>
                             {it.quantity > 0

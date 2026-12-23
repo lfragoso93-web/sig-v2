@@ -16,6 +16,7 @@ from app.core.access_context import PortfolioAccessContext, PortfolioAccessDenie
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
+from app.models.asset import Asset
 from app.models.portfolio import Portfolio
 from app.models.transaction import Transaction
 from app.models.user import User
@@ -27,6 +28,7 @@ from app.services.transaction_write_service import (
     WRITE_PORTFOLIO_TRANSACTIONS,
     create_transaction_record,
 )
+from app.services.treasury_catalog_service import resolve_treasury_symbol
 
 router = APIRouter()
 
@@ -62,6 +64,45 @@ def _map_pluggy_asset_type(inv_type: str, subtype: Optional[str], name: str) -> 
     if t == "FIXED_INCOME" or st in _FIXED_INCOME_SUBTYPES:
         return "RENDA_FIXA"
     return "OUTRO"
+
+
+_CATALOG_TYPE_PRIORITY = {
+    "ETF_NACIONAL": 1,
+    "FII": 2,
+    "BDR": 3,
+    "ETF_INTERNACIONAL": 4,
+    "STOCK": 5,
+    "ACAO": 6,
+    "TESOURO_DIRETO": 7,
+    "RENDA_FIXA": 8,
+}
+
+
+async def _refine_asset_type_with_catalog(
+    db: AsyncSession,
+    *,
+    ticker: str,
+    mapped_type: str,
+) -> str:
+    """Usa o catálogo canônico do SGI para corrigir classificações genéricas do Pluggy (ex.: ETFs como STOCK)."""
+    if mapped_type not in {"ACAO", "FII", "BDR", "ETF_NACIONAL", "OUTRO"} or not ticker:
+        return mapped_type
+    rows = (
+        await db.execute(
+            select(Asset.asset_type).where(Asset.ticker.ilike(ticker.strip().upper()))
+        )
+    ).scalars().all()
+    if not rows:
+        return mapped_type
+    types = [str(r).upper() for r in rows if r]
+    if mapped_type == "ACAO":
+        for preferred in ("ETF_NACIONAL", "FII", "BDR"):
+            if preferred in types:
+                return preferred
+    if mapped_type in types:
+        return mapped_type
+    types.sort(key=lambda t: _CATALOG_TYPE_PRIORITY.get(t, 99))
+    return types[0]
 
 
 def _resolve_import_ticker(
@@ -206,7 +247,26 @@ async def list_open_finance_investments(
         inv_id = str(inv.get("id") or f"{code}-{name}")
         inst = inv.get("institution")
         inst_name = inst.get("name") if isinstance(inst, dict) else None
-        in_sgi = bool((code and code in sgi_tickers) or inv_id in imported_external_ids)
+        asset_type = _map_pluggy_asset_type(inv_type, subtype, name)
+        resolved_ticker = _resolve_import_ticker(
+            code=code or None,
+            name=name,
+            asset_type=asset_type,
+            due_date=str(inv.get("dueDate"))[:10] if inv.get("dueDate") else None,
+        )
+        asset_type = await _refine_asset_type_with_catalog(
+            db, ticker=resolved_ticker, mapped_type=asset_type
+        )
+        canonical_td = (
+            await resolve_treasury_symbol(db, resolved_ticker)
+            if asset_type == "TESOURO_DIRETO"
+            else None
+        )
+        in_sgi = bool(
+            (code and code in sgi_tickers)
+            or (canonical_td and canonical_td.strip().upper() in sgi_tickers)
+            or inv_id in imported_external_ids
+        )
 
         if is_active:
             total_balance += balance
@@ -220,7 +280,7 @@ async def list_open_finance_investments(
                 "code": code or None,
                 "type": inv_type,
                 "subtype": subtype,
-                "sgi_asset_type": _map_pluggy_asset_type(inv_type, subtype, name),
+                "sgi_asset_type": asset_type,
                 "status": inv_status or ("ACTIVE" if is_active else "INACTIVE"),
                 "is_active": is_active,
                 "institution": inst_name,
@@ -293,6 +353,9 @@ async def import_open_finance_investments(
             name=item.name,
             asset_type=asset_type,
             due_date=item.due_date,
+        )
+        asset_type = await _refine_asset_type_with_catalog(
+            db, ticker=ticker, mapped_type=asset_type
         )
 
         total_value = item.amount if item.amount > 0 else item.balance

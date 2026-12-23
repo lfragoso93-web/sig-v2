@@ -1,11 +1,6 @@
 name: Deploy to OCI Staging
 
 on:
-  workflow_run:
-    workflows: ["SIG v2 CI/CD"]
-    branches: ["stable-15jun"]
-    types:
-      - completed
   workflow_dispatch:
 
 concurrency:
@@ -20,11 +15,7 @@ jobs:
     name: Rebuild and Deploy Staging (stable-15jun) via SSH
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch' ||
-          (github.event.workflow_run.conclusion == 'success' &&
-           github.event.workflow_run.event == 'push' &&
-           github.event.workflow_run.head_branch == 'stable-15jun') }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - name: Deploy and Rebuild SGI v2 Staging Stack via SSH
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
