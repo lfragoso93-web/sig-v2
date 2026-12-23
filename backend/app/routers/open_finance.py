@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
-from app.models.asset import Asset
 from app.models.portfolio import Portfolio
 from app.models.transaction import Transaction
 from app.models.user import User
@@ -67,8 +66,7 @@ async def list_open_finance_investments(
     # Tickers já presentes nas carteiras ativas do usuário no SGI (para conciliação)
     sgi_tickers_rows = (
         await db.execute(
-            select(Asset.ticker)
-            .join(Transaction, Transaction.asset_id == Asset.id)
+            select(Transaction.ticker)
             .join(Portfolio, Portfolio.id == Transaction.portfolio_id)
             .where(Portfolio.user_id == current_user.id, Portfolio.is_active.is_(True))
             .distinct()
