@@ -3,7 +3,8 @@ import ReactDOM from 'react-dom/client'
 import { createBrowserRouter, RouterProvider, Navigate, Outlet } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ThemeProvider } from '@/contexts/ThemeContext'
-import { AuthProvider } from '@/contexts/AuthContext'
+import { AuthProvider, useAuth } from '@/contexts/AuthContext'
+import LegalAcceptanceModal from '@/components/legal/LegalAcceptanceModal'
 import ErrorBoundary from '@/components/ui/ErrorBoundary'
 import '@/index.css'
 import '@/styles/entry-fixes.css'
@@ -83,6 +84,12 @@ const queryClient = new QueryClient({
   },
 })
 
+function GlobalLegalGate() {
+  const { user } = useAuth()
+  if (!user?.requires_legal_acceptance) return null
+  return <LegalAcceptanceModal open mode="blocking" />
+}
+
 /** Wrapper raiz com todos os providers e ErrorBoundary global */
 function Providers() {
   return (
@@ -90,6 +97,7 @@ function Providers() {
       <ThemeProvider>
         <AuthProvider>
           <Outlet />
+          <GlobalLegalGate />
         </AuthProvider>
       </ThemeProvider>
     </ErrorBoundary>

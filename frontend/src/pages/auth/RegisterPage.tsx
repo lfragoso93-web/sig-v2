@@ -3,13 +3,19 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { Link } from 'react-router-dom'
-import { Eye, EyeOff, FileText, CheckCircle2, AlertCircle } from 'lucide-react'
+import { Eye, EyeOff, FileText, CheckCircle2, AlertCircle, ShieldAlert } from 'lucide-react'
 import api from '@/services/api'
 import { getApiValidationErrorMessage } from '@/utils/apiError'
 import { useAuth } from '@/contexts/AuthContext'
 import { PASSWORD_POLICY_HELP, isStrongPassword } from '@/utils/passwordPolicy'
 import GoogleLoginButton, { useGoogleOAuthEnabled } from '@/components/auth/GoogleLoginButton'
 import Modal from '@/components/ui/Modal'
+import {
+  SGI_RESPONSIBILITY_VERSION,
+  SGI_TERMS_VERSION,
+  SgiResponsibilityTermContent,
+  SgiTermsOfUseContent,
+} from '@/components/legal/SgiLegalDocuments'
 
 const schema = z.object({
   name: z.string().min(2, 'Nome deve ter pelo menos 2 caracteres'),
@@ -19,7 +25,10 @@ const schema = z.object({
   }),
   confirm: z.string(),
   acceptedTerms: z.literal(true, {
-    message: 'Você precisa ler e aceitar os Termos de Uso para continuar',
+    message: 'Você precisa ler e aceitar o Termo de Uso para continuar',
+  }),
+  acceptedResponsibility: z.literal(true, {
+    message: 'Você precisa ler e aceitar o Termo de Responsabilidades para continuar',
   }),
 }).refine(d => d.password === d.confirm, {
   message: 'As senhas não coincidem',
@@ -29,75 +38,10 @@ type FormData = z.infer<typeof schema>
 
 export function EulaContent() {
   return (
-    <div className="flex flex-col gap-4 text-xs leading-relaxed text-[var(--color-text-muted)]">
-      <div className="rounded-lg p-3 bg-[var(--color-surface-offset)] border border-[var(--color-border)] text-[var(--color-text)]">
-        <p className="font-semibold text-sm mb-1 text-[var(--color-primary)]">
-          Termo de Adesão, Isenção de Responsabilidade e Política de Uso da Plataforma SGI
-        </p>
-        <p className="text-[11px] text-[var(--color-text-muted)]">
-          Última atualização: Outubro de 2026. Leia atentamente todas as disposições antes de prosseguir.
-        </p>
-      </div>
-
-      <section>
-        <h4 className="font-bold text-[var(--color-text)] mb-1">1. Natureza Exclusiva de Ferramenta Tecnológica e Gerencial</h4>
-        <p>
-          O <strong>SGI (Sistema de Gestão de Investimentos)</strong> é um software de organização pessoal e consolidação gerencial de carteiras de investimentos. 
-          O SGI <strong>não é</strong> instituição financeira, corretora de valores, consultoria financeira ou casa de análise. A plataforma 
-          <strong>não realiza</strong> recomendações de compra, venda, alocação de ativos ou assessoria de investimentos, e suas funcionalidades 
-          não são reguladas pela Comissão de Valores Mobiliários (CVM) ou pelo Banco Central do Brasil (BACEN).
-        </p>
-      </section>
-
-      <section>
-        <h4 className="font-bold text-[var(--color-text)] mb-1">2. Responsabilidade Única e Exclusiva pelos Dados e Lançamentos</h4>
-        <p>
-          Todo e qualquer dado inserido no sistema — incluindo, mas não se limitando a: transações de compra e venda, quantidades, preços pagos, 
-          taxas, custos, datas e notas de corretagem — é de <strong>responsabilidade única, exclusiva e intransferível do usuário</strong>. 
-          O SGI não audita, não valida e não tem obrigação de conferir a fidedignidade ou a integridade dos dados cadastrados pelo usuário ou 
-          importados via planilhas/extratos.
-        </p>
-      </section>
-
-      <section>
-        <h4 className="font-bold text-[var(--color-text)] mb-1">3. Cotações, Proventos, Indicadores e Provedores Externos</h4>
-        <p>
-          O compromisso do SGI é exclusivamente o de empregar esforços razoáveis para disponibilizar cotações, indicadores macroeconômicos (como CDI, 
-          IPCA e IBOVESPA) e eventos corporativos de maneira clara e o mais próxima possível da realidade do mercado. Contudo, tais informações 
-          são obtidas de fontes e provedores públicos ou de terceiros (como B3, Banco Central, BRAPI, Yahoo Finance, etc.) e estão sujeitas 
-          a atrasos operacionais (delays), indisponibilidades, divergências de arredondamento ou inconsistências técnicas fora do controle do SGI.
-        </p>
-      </section>
-
-      <section>
-        <h4 className="font-bold text-[var(--color-text)] mb-1">4. Cálculos, Rentabilidade, Metas e Simulações Fiscais (IRPF)</h4>
-        <p>
-          Todos os cálculos de rentabilidade (como TWR/MWR), preço médio ponderado, estimativas de proventos futuros e demonstrativos fiscais 
-          para declaração de IRPF constituem meras simulações aritméticas de apoio à gestão pessoal. <strong>Não substituem, sob nenhuma hipótese</strong>, 
-          as notas de corretagem, informes de rendimentos oficiais das fontes pagadoras, extratos de custódia da B3/Ceip/Tesouro Direto ou a 
-          orientação de um contador especializado. O usuário é o único responsável pelo recolhimento de tributos devidos e pelo cumprimento de 
-          suas obrigações legais.
-        </p>
-      </section>
-
-      <section>
-        <h4 className="font-bold text-[var(--color-text)] mb-1">5. Isenção Ampla e Total de Responsabilidade</h4>
-        <p>
-          Em nenhuma circunstância o SGI, seus desenvolvedores, mantenedores ou operadores serão responsabilizados por quaisquer danos diretos, 
-          indiretos, lucros cessantes, perdas financeiras, multas fiscais ou decisões de investimento tomadas com base nas visualizações, análises, 
-          gráficos ou relatórios gerados pela plataforma. O uso de todos os recursos é de livre e espontânea vontade e sob o 
-          <strong>risco exclusivo do usuário</strong>.
-        </p>
-      </section>
-
-      <section>
-        <h4 className="font-bold text-[var(--color-text)] mb-1">6. Segurança da Informação e Privacidade</h4>
-        <p>
-          A plataforma adota padrões modernos de criptografia para tráfego (HTTPS/TLS) e persistência de credenciais (hashing criptográfico). 
-          O usuário é responsável por manter o sigilo de sua senha de acesso e eventuais códigos de duplo fator (TOTP/MFA). O usuário possui 
-          o direito de solicitar a exclusão irrevogável de sua conta e de todos os dados a ela vinculados a qualquer momento através do painel de configurações.
-        </p>
-      </section>
+    <div className="flex flex-col gap-6">
+      <SgiTermsOfUseContent />
+      <hr className="border-[var(--color-divider)]" />
+      <SgiResponsibilityTermContent />
     </div>
   )
 }
@@ -106,8 +50,9 @@ export default function RegisterPage() {
   const { loginWithTokens } = useAuth()
   const googleOAuthEnabled = useGoogleOAuthEnabled()
   const [showPass, setShowPass] = useState(false)
-  const [modalOpen, setModalOpen] = useState(false)
-  const [hasScrolledToBottom, setHasScrolledToBottom] = useState(false)
+  const [modalDoc, setModalDoc] = useState<'terms' | 'responsibility' | null>(null)
+  const [scrolledTerms, setScrolledTerms] = useState(false)
+  const [scrolledResp, setScrolledResp] = useState(false)
   const [apiError, setApiError] = useState('')
 
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -120,22 +65,31 @@ export default function RegisterPage() {
     formState: { errors, isSubmitting },
   } = useForm<FormData>({
     resolver: zodResolver(schema),
-    defaultValues: { acceptedTerms: undefined as unknown as true },
+    defaultValues: {
+      acceptedTerms: undefined as unknown as true,
+      acceptedResponsibility: undefined as unknown as true,
+    },
   })
 
-  const accepted = watch('acceptedTerms')
+  const acceptedTerms = watch('acceptedTerms')
+  const acceptedResponsibility = watch('acceptedResponsibility')
+  const bothAccepted = Boolean(acceptedTerms && acceptedResponsibility)
 
   const handleScroll = (e: UIEvent<HTMLDivElement>) => {
     const { scrollTop, scrollHeight, clientHeight } = e.currentTarget
-    // Allow 20px tolerance for scroll reaching bottom
     if (scrollHeight - scrollTop - clientHeight < 20) {
-      setHasScrolledToBottom(true)
+      if (modalDoc === 'terms') setScrolledTerms(true)
+      if (modalDoc === 'responsibility') setScrolledResp(true)
     }
   }
 
   const handleAcceptInModal = () => {
-    setValue('acceptedTerms', true, { shouldValidate: true })
-    setModalOpen(false)
+    if (modalDoc === 'terms') {
+      setValue('acceptedTerms', true, { shouldValidate: true })
+    } else if (modalDoc === 'responsibility') {
+      setValue('acceptedResponsibility', true, { shouldValidate: true })
+    }
+    setModalDoc(null)
   }
 
   const onSubmit = async (data: FormData) => {
@@ -148,6 +102,10 @@ export default function RegisterPage() {
         name: data.name,
         email: data.email,
         password: data.password,
+        accepted_terms: true,
+        accepted_responsibility: true,
+        terms_version: SGI_TERMS_VERSION,
+        responsibility_version: SGI_RESPONSIBILITY_VERSION,
       })
       await loginWithTokens(tokens.access_token, tokens.refresh_token)
     } catch (e: unknown) {
@@ -175,6 +133,9 @@ export default function RegisterPage() {
         {googleOAuthEnabled && (
           <>
             <GoogleLoginButton label="Cadastrar com o Google" onError={(msg) => setApiError(msg)} />
+            <p style={{ fontSize: '11px', color: 'var(--color-text-muted)', margin: '-0.5rem 0 0', textAlign: 'center' }}>
+              Ao entrar com o Google pela primeira vez, você também lerá e aceitará os Termos de Uso e Responsabilidades.
+            </p>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', margin: '0.125rem 0' }}>
               <div style={{ flex: 1, height: '1px', background: 'var(--color-divider)' }} />
@@ -261,72 +222,95 @@ export default function RegisterPage() {
           {errors.confirm && <p style={errStyle}>{errors.confirm.message}</p>}
         </div>
 
-        {/* ── Box de Leitura Obrigatória e Aceite dos Termos ── */}
+        {/* ── Box de Leitura Obrigatória e Aceite dos 2 Termos ── */}
         <div
           style={{
             borderRadius: 'var(--radius-md)',
             border: `1px solid ${
-              errors.acceptedTerms
+              errors.acceptedTerms || errors.acceptedResponsibility
                 ? 'oklch(from var(--color-notification) l c h / 0.5)'
-                : accepted
+                : bothAccepted
                 ? 'oklch(from var(--color-success) l c h / 0.4)'
                 : 'var(--color-border)'
             }`,
-            background: accepted
+            background: bothAccepted
               ? 'oklch(from var(--color-success) l c h / 0.05)'
               : 'var(--color-surface-offset)',
             padding: '0.75rem',
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.5rem',
+            gap: '0.6rem',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-text)', display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
               <FileText size={14} style={{ color: 'var(--color-primary)' }} />
-              Termos de Uso e Isenção de Responsabilidade
+              Termo de Uso e Termo de Responsabilidades
             </span>
-            {accepted && (
+            {bothAccepted && (
               <span className="flex items-center gap-1 text-[11px] font-semibold text-[var(--color-success)]">
-                <CheckCircle2 size={12} /> Lido e aceito
+                <CheckCircle2 size={12} /> Ambos aceitos
               </span>
             )}
           </div>
 
           <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', lineHeight: 1.4, margin: 0 }}>
-            Para garantir a transparência jurídica, é obrigatório abrir e ler integralmente o termo de isenção de responsabilidade antes de prosseguir com o cadastro.
+            Abra, leia integralmente e aceite os dois documentos abaixo para criar sua conta.
           </p>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '0.25rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
             <button
               type="button"
-              onClick={() => {
-                setModalOpen(true)
-              }}
+              onClick={() => setModalDoc('terms')}
               className="btn btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5"
               style={{ fontWeight: 600 }}
             >
               <FileText size={13} />
-              {accepted ? 'Rever Termos de Uso' : 'Abrir e Ler os Termos de Uso'}
+              {acceptedTerms ? '1. Termo de Uso ✓' : '1. Ler Termo de Uso'}
             </button>
 
-            {/* Checkbox espelho controlado após leitura */}
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', cursor: hasScrolledToBottom || accepted ? 'pointer' : 'not-allowed', opacity: hasScrolledToBottom || accepted ? 1 : 0.6 }}>
+            <button
+              type="button"
+              onClick={() => setModalDoc('responsibility')}
+              className="btn btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5"
+              style={{ fontWeight: 600 }}
+            >
+              <ShieldAlert size={13} />
+              {acceptedResponsibility ? '2. Termo de Responsabilidades ✓' : '2. Ler Termo de Responsabilidades'}
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.15rem' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', cursor: scrolledTerms || acceptedTerms ? 'pointer' : 'not-allowed', opacity: scrolledTerms || acceptedTerms ? 1 : 0.6 }}>
               <input
                 type="checkbox"
-                disabled={!hasScrolledToBottom && !accepted}
+                disabled={!scrolledTerms && !acceptedTerms}
                 style={{ accentColor: 'var(--color-primary)' }}
                 {...register('acceptedTerms')}
               />
               <span style={{ fontSize: '11px', color: 'var(--color-text)' }}>
-                Aceito os termos
+                Aceito o Termo de Uso (v{SGI_TERMS_VERSION})
+              </span>
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', cursor: scrolledResp || acceptedResponsibility ? 'pointer' : 'not-allowed', opacity: scrolledResp || acceptedResponsibility ? 1 : 0.6 }}>
+              <input
+                type="checkbox"
+                disabled={!scrolledResp && !acceptedResponsibility}
+                style={{ accentColor: 'var(--color-primary)' }}
+                {...register('acceptedResponsibility')}
+              />
+              <span style={{ fontSize: '11px', color: 'var(--color-text)' }}>
+                Aceito o Termo de Responsabilidades (v{SGI_RESPONSIBILITY_VERSION})
               </span>
             </label>
           </div>
         </div>
 
-        {errors.acceptedTerms && (
-          <p style={{ ...errStyle, marginTop: '-0.5rem' }}>{errors.acceptedTerms.message}</p>
+        {(errors.acceptedTerms || errors.acceptedResponsibility) && (
+          <p style={{ ...errStyle, marginTop: '-0.5rem' }}>
+            {errors.acceptedTerms?.message || errors.acceptedResponsibility?.message}
+          </p>
         )}
 
         {/* Erro de API */}
@@ -347,12 +331,12 @@ export default function RegisterPage() {
 
         <button
           type="submit"
-          disabled={isSubmitting || !accepted}
+          disabled={isSubmitting || !bothAccepted}
           className="btn btn-primary w-full"
           style={{
             fontWeight: 600,
             marginTop: '0.25rem',
-            opacity: !accepted ? 0.5 : 1,
+            opacity: !bothAccepted ? 0.5 : 1,
             transition: 'opacity 0.2s',
           }}
         >
@@ -367,54 +351,66 @@ export default function RegisterPage() {
         </p>
       </form>
 
-      {/* Modal com scroll obrigatório para leitura do Termo */}
+      {/* Modal com scroll obrigatório para leitura do Termo selecionado */}
       <Modal
-        open={modalOpen}
-        title="Termos de Uso e Isenção de Responsabilidade"
-        onClose={() => setModalOpen(false)}
+        open={modalDoc !== null}
+        title={
+          modalDoc === 'responsibility'
+            ? 'Termo de Responsabilidades — SGI'
+            : 'Termo de Uso — SGI'
+        }
+        onClose={() => setModalDoc(null)}
       >
-        <div className="flex flex-col gap-4">
-          {!hasScrolledToBottom && !accepted && (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[oklch(from_var(--color-primary)_l_c_h_/_0.08)] border border-[oklch(from_var(--color-primary)_l_c_h_/_0.2)] text-xs text-[var(--color-primary)]">
-              <AlertCircle size={14} className="shrink-0" />
-              <span>Role o texto até o final para habilitar o botão de aceite.</span>
-            </div>
-          )}
+        {(() => {
+          const isResp = modalDoc === 'responsibility'
+          const canAcceptCurrent = isResp
+            ? scrolledResp || Boolean(acceptedResponsibility)
+            : scrolledTerms || Boolean(acceptedTerms)
+          return (
+            <div className="flex flex-col gap-4">
+              {!canAcceptCurrent && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[oklch(from_var(--color-primary)_l_c_h_/_0.08)] border border-[oklch(from_var(--color-primary)_l_c_h_/_0.2)] text-xs text-[var(--color-primary)]">
+                  <AlertCircle size={14} className="shrink-0" />
+                  <span>Role o texto até o final para habilitar o botão de aceite.</span>
+                </div>
+              )}
 
-          <div
-            ref={scrollRef}
-            onScroll={handleScroll}
-            className="overflow-y-auto max-h-[55vh] pr-2 border rounded-lg p-3 bg-[var(--color-surface)] border-[var(--color-divider)]"
-            style={{ scrollbarWidth: 'thin' }}
-          >
-            <EulaContent />
-          </div>
+              <div
+                ref={scrollRef}
+                onScroll={handleScroll}
+                className="overflow-y-auto max-h-[55vh] pr-2 border rounded-lg p-3 bg-[var(--color-surface)] border-[var(--color-divider)]"
+                style={{ scrollbarWidth: 'thin' }}
+              >
+                {isResp ? <SgiResponsibilityTermContent /> : <SgiTermsOfUseContent />}
+              </div>
 
-          <div className="flex items-center justify-between pt-2 border-t border-[var(--color-divider)]">
-            <span className="text-[11px] text-[var(--color-text-muted)]">
-              {hasScrolledToBottom || accepted
-                ? '✓ Leitura completa registrada'
-                : 'Por favor, role até o fim do documento'}
-            </span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="btn btn-secondary text-xs px-3 py-1.5"
-              >
-                Fechar
-              </button>
-              <button
-                type="button"
-                onClick={handleAcceptInModal}
-                disabled={!hasScrolledToBottom && !accepted}
-                className="btn btn-primary text-xs px-4 py-1.5 disabled:opacity-40"
-              >
-                Li e Aceito Integralmente
-              </button>
+              <div className="flex items-center justify-between pt-2 border-t border-[var(--color-divider)]">
+                <span className="text-[11px] text-[var(--color-text-muted)]">
+                  {canAcceptCurrent
+                    ? '✓ Leitura completa registrada'
+                    : 'Por favor, role até o fim do documento'}
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalDoc(null)}
+                    className="btn btn-secondary text-xs px-3 py-1.5"
+                  >
+                    Fechar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAcceptInModal}
+                    disabled={!canAcceptCurrent}
+                    className="btn btn-primary text-xs px-4 py-1.5 disabled:opacity-40"
+                  >
+                    {isResp ? 'Li e Aceito as Responsabilidades' : 'Li e Aceito o Termo de Uso'}
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          )
+        })()}
       </Modal>
     </>
   )

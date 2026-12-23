@@ -14,6 +14,12 @@ export interface User {
   avatar_url?: string | null
   theme_preference?: 'dark' | 'light'
   onboarding_completed?: boolean
+  tour_completed?: boolean
+  terms_accepted_at?: string | null
+  terms_version?: string | null
+  responsibility_accepted_at?: string | null
+  responsibility_version?: string | null
+  requires_legal_acceptance?: boolean
 }
 
 interface AuthContextData {
