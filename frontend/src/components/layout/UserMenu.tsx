@@ -1,11 +1,12 @@
 import { createPortal } from "react-dom"
 import { useState, useRef, useEffect } from 'react'
-import { BookOpen, ChevronDown, ExternalLink, FileUp, KeyRound, LayoutGrid, LogOut, Settings, Wallet } from 'lucide-react'
+import { BookOpen, ChevronDown, ExternalLink, FileUp, KeyRound, Landmark, LayoutGrid, LogOut, Settings, Wallet } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
 import { useAppStore } from '@/store/appStore'
 import { usePortfolios } from '@/hooks/usePortfolios'
 import ImportCSVModal from '@/components/modals/ImportCSVModal'
+import OpenFinanceInvestmentsModal from '@/components/modals/OpenFinanceInvestmentsModal'
 
 export default function UserMenu() {
   const user = useAuthStore((s) => s.user)
@@ -15,6 +16,7 @@ export default function UserMenu() {
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [showImport, setShowImport] = useState(false)
+  const [showOpenFinance, setShowOpenFinance] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -175,10 +177,32 @@ export default function UserMenu() {
                 Importar Extratos / Notas
               </button>
 
+              <button
+                onClick={() => {
+                  setOpen(false)
+                  setShowOpenFinance(true)
+                }}
+                title="Consultar investimentos ativos via Open Finance (Meu Pluggy)"
+                style={{
+                  width: '100%', display: 'flex', alignItems: 'center',
+                  gap: 'var(--space-3)', padding: 'var(--space-2) var(--space-3)',
+                  borderRadius: 'var(--radius-md)', border: 'none',
+                  background: 'transparent', color: 'var(--color-text)',
+                  fontSize: 'var(--text-xs)', cursor: 'pointer', textAlign: 'left',
+                }}
+                onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-surface-offset)')}
+                onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+              >
+                <Landmark size={14} style={{ color: 'var(--color-primary)', flexShrink: 0 }} />
+                Open Finance (Investimentos)
+              </button>
+
               <div style={{ height: '1px', background: 'var(--color-divider)', margin: 'var(--space-1) 0' }} />
 
               <a
                 href={portalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
                 style={{
                   width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                   gap: 'var(--space-2)', padding: 'var(--space-2) var(--space-3)',
@@ -197,6 +221,8 @@ export default function UserMenu() {
 
               <a
                 href={sgfUrl}
+                target="_blank"
+                rel="noopener noreferrer"
                 style={{
                   width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                   gap: 'var(--space-2)', padding: 'var(--space-2) var(--space-3)',
@@ -259,6 +285,13 @@ export default function UserMenu() {
         <ImportCSVModal
           portfolioId={resolvedPortfolioId}
           onClose={() => setShowImport(false)}
+        />,
+        document.body
+      )}
+
+      {showOpenFinance && typeof document !== 'undefined' && createPortal(
+        <OpenFinanceInvestmentsModal
+          onClose={() => setShowOpenFinance(false)}
         />,
         document.body
       )}
