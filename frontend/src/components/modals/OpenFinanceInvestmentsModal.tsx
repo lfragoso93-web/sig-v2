@@ -26,6 +26,9 @@ interface OpenFinanceInvestment {
   is_active: boolean
   institution: string | null
   quantity: number
+  sgi_quantity: number
+  quantity_delta: number
+  reconciliation_status: 'NEW' | 'MATCHED' | 'DELTA_BUY' | 'DELTA_SELL' | 'INACTIVE'
   balance: number
   amount: number
   issue_date: string | null
@@ -156,6 +159,7 @@ export default function OpenFinanceInvestmentsModal({ onClose }: { onClose: () =
           due_date: it.due_date,
           rate: it.rate,
           rate_type: it.rate_type,
+          import_delta_only: it.reconciliation_status === 'DELTA_BUY',
         })),
       })
       return resp
@@ -177,7 +181,11 @@ export default function OpenFinanceInvestmentsModal({ onClose }: { onClose: () =
   const importableFiltered = useMemo(
     () =>
       filteredItems.filter(
-        (it) => it.is_active && it.balance > 0 && !it.in_sgi_portfolio && !isSubscriptionRight(it.code)
+        (it) =>
+          it.is_active &&
+          it.balance > 0 &&
+          (it.reconciliation_status === 'NEW' || it.reconciliation_status === 'DELTA_BUY') &&
+          !isSubscriptionRight(it.code)
       ),
     [filteredItems]
   )
@@ -607,7 +615,7 @@ export default function OpenFinanceInvestmentsModal({ onClose }: { onClose: () =
                       </th>
                       <th style={{ padding: '8px 6px' }}>Ativo / Título</th>
                       <th style={{ padding: '8px 6px' }}>Tipo</th>
-                      <th style={{ padding: '8px 6px', textAlign: 'right' }}>Qtd.</th>
+                      <th style={{ padding: '8px 6px', textAlign: 'right' }}>Qtd. (SGI / OF)</th>
                       <th style={{ padding: '8px 6px', textAlign: 'right' }}>Saldo Atual</th>
                       <th style={{ padding: '8px 6px' }}>Status</th>
                       <th style={{ padding: '8px 6px', textAlign: 'right' }}>Ação</th>
@@ -615,7 +623,12 @@ export default function OpenFinanceInvestmentsModal({ onClose }: { onClose: () =
                   </thead>
                   <tbody>
                     {filteredItems.map((it) => {
-                      const canImport = it.is_active && it.balance > 0 && !it.in_sgi_portfolio
+                      const isDeltaBuy = it.reconciliation_status === 'DELTA_BUY'
+                      const isDeltaSell = it.reconciliation_status === 'DELTA_SELL'
+                      const canImport =
+                        it.is_active &&
+                        it.balance > 0 &&
+                        (it.reconciliation_status === 'NEW' || isDeltaBuy)
                       return (
                         <tr
                           key={it.id}
@@ -649,9 +662,30 @@ export default function OpenFinanceInvestmentsModal({ onClose }: { onClose: () =
                             {SGI_TYPE_LABELS[it.sgi_asset_type] ?? TYPE_LABELS[it.type] ?? it.type}
                           </td>
                           <td style={{ padding: '8px 6px', textAlign: 'right' }}>
-                            {it.quantity > 0
-                              ? it.quantity.toLocaleString('pt-BR', { maximumFractionDigits: 4 })
-                              : '—'}
+                            {it.quantity > 0 ? (
+                              <div>
+                                <span>
+                                  {it.sgi_quantity > 0
+                                    ? `${it.sgi_quantity.toLocaleString('pt-BR', { maximumFractionDigits: 4 })} / `
+                                    : ''}
+                                  <strong>
+                                    {it.quantity.toLocaleString('pt-BR', { maximumFractionDigits: 4 })}
+                                  </strong>
+                                </span>
+                                {isDeltaBuy && (
+                                  <div style={{ fontSize: 10, color: 'var(--color-primary)', fontWeight: 600 }}>
+                                    +{it.quantity_delta.toLocaleString('pt-BR', { maximumFractionDigits: 4 })} novo
+                                  </div>
+                                )}
+                                {isDeltaSell && (
+                                  <div style={{ fontSize: 10, color: 'var(--color-warning)', fontWeight: 600 }}>
+                                    {it.quantity_delta.toLocaleString('pt-BR', { maximumFractionDigits: 4 })} no OF
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              '—'
+                            )}
                           </td>
                           <td style={{ padding: '8px 6px', textAlign: 'right', fontWeight: 600 }}>
                             {fmtBRL(it.balance)}
@@ -659,6 +693,30 @@ export default function OpenFinanceInvestmentsModal({ onClose }: { onClose: () =
                           <td style={{ padding: '8px 6px' }}>
                             {!it.is_active ? (
                               <span style={{ color: 'var(--color-text-muted)' }}>Resgatado / Zerado</span>
+                            ) : isDeltaBuy ? (
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  color: 'var(--color-primary)',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                <Sparkles size={13} /> Novo aporte
+                              </span>
+                            ) : isDeltaSell ? (
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  color: 'var(--color-warning)',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                <AlertCircle size={13} /> Divergência
+                              </span>
                             ) : it.in_sgi_portfolio ? (
                               <span
                                 style={{
@@ -669,7 +727,7 @@ export default function OpenFinanceInvestmentsModal({ onClose }: { onClose: () =
                                   fontWeight: 600,
                                 }}
                               >
-                                <CheckCircle2 size={13} /> Na carteira
+                                <CheckCircle2 size={13} /> Conciliado
                               </span>
                             ) : (
                               <span
@@ -706,7 +764,9 @@ export default function OpenFinanceInvestmentsModal({ onClose }: { onClose: () =
                                 }}
                               >
                                 <Download size={12} />
-                                Importar
+                                {isDeltaBuy
+                                  ? `Importar +${it.quantity_delta.toLocaleString('pt-BR', { maximumFractionDigits: 4 })}`
+                                  : 'Importar'}
                               </button>
                             ) : (
                               <span style={{ color: 'var(--color-text-muted)' }}>—</span>
