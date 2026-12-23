@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import date as DateType
+from decimal import Decimal
 import re
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
@@ -18,10 +19,16 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.asset import Asset
 from app.models.portfolio import Portfolio
-from app.models.transaction import Transaction
+from app.models.transaction import OperationType, Transaction
 from app.models.user import User
 from app.repositories.portfolio_access_repository import get_accessible_portfolio
 from app.routers.transactions import _run_snapshot_backfill
+from app.schemas.fixed_income_contract import (
+    FixedIncomeContractCreate,
+    Indexer,
+    ProductType,
+    RateUnit,
+)
 from app.schemas.transaction import TransactionCreate
 from app.services.portfolio_service import invalidate_portfolio_cache
 from app.services.transaction_write_service import (
@@ -42,8 +49,46 @@ _FIXED_INCOME_SUBTYPES = {
     "DEBENTURE",
     "LC",
     "LF",
+    "LIG",
     "RDB",
     "COE",
+}
+
+_PLUGGY_PRODUCT_TYPE_MAP: dict[str, ProductType] = {
+    "CDB": "CDB",
+    "RDB": "RDB",
+    "LCI": "LCI",
+    "LCA": "LCA",
+    "LC": "LC",
+    "LIG": "LIG",
+    "CRI": "CRI",
+    "CRA": "CRA",
+    "DEBENTURE": "DEBENTURE",
+    "LF": "LETRA_FINANCEIRA",
+    "LETRA_FINANCEIRA": "LETRA_FINANCEIRA",
+}
+
+_PLUGGY_INDEXER_MAP: dict[str, tuple[Indexer, RateUnit]] = {
+    "CDI": ("CDI", "PERCENT_OF_INDEXER"),
+    "SELIC": ("SELIC", "PERCENT_OF_INDEXER"),
+    "IPCA": ("IPCA_PLUS", "ANNUAL_SPREAD_PERCENT"),
+    "IPCA_PLUS": ("IPCA_PLUS", "ANNUAL_SPREAD_PERCENT"),
+    "IGPM": ("IGPM_PLUS", "ANNUAL_SPREAD_PERCENT"),
+    "IGP-M": ("IGPM_PLUS", "ANNUAL_SPREAD_PERCENT"),
+    "PRE": ("PREFIXADO", "ANNUAL_PERCENT"),
+    "PREFIXADO": ("PREFIXADO", "ANNUAL_PERCENT"),
+    "FIXED": ("PREFIXADO", "ANNUAL_PERCENT"),
+}
+
+_CATALOG_TYPE_PRIORITY = {
+    "ETF_NACIONAL": 1,
+    "FII": 2,
+    "BDR": 3,
+    "ETF_INTERNACIONAL": 4,
+    "STOCK": 5,
+    "ACAO": 6,
+    "TESOURO_DIRETO": 7,
+    "RENDA_FIXA": 8,
 }
 
 
@@ -65,18 +110,6 @@ def _map_pluggy_asset_type(inv_type: str, subtype: Optional[str], name: str) -> 
     if t == "FIXED_INCOME" or st in _FIXED_INCOME_SUBTYPES:
         return "RENDA_FIXA"
     return "OUTRO"
-
-
-_CATALOG_TYPE_PRIORITY = {
-    "ETF_NACIONAL": 1,
-    "FII": 2,
-    "BDR": 3,
-    "ETF_INTERNACIONAL": 4,
-    "STOCK": 5,
-    "ACAO": 6,
-    "TESOURO_DIRETO": 7,
-    "RENDA_FIXA": 8,
-}
 
 
 async def _refine_asset_type_with_catalog(
@@ -137,6 +170,47 @@ def _parse_iso_date(raw: Optional[str]) -> Optional[DateType]:
         return None
 
 
+def _build_fixed_income_contract(
+    *,
+    name: str,
+    subtype: Optional[str],
+    institution: Optional[str],
+    rate: Optional[float],
+    rate_type: Optional[str],
+    due_date: Optional[str],
+) -> FixedIncomeContractCreate:
+    """Constrói metadados estruturados de Renda Fixa para o motor canônico do SGI."""
+    st = (subtype or "").strip().upper()
+    product_type: ProductType = _PLUGGY_PRODUCT_TYPE_MAP.get(st, "OUTRO")
+
+    rt_key = (rate_type or "").strip().upper()
+    indexer: Indexer | None = None
+    rate_unit: RateUnit | None = None
+    rate_value: Decimal | None = None
+
+    if rt_key in _PLUGGY_INDEXER_MAP:
+        indexer, rate_unit = _PLUGGY_INDEXER_MAP[rt_key]
+        if rate is not None and rate >= 0:
+            rate_value = Decimal(str(round(float(rate), 6)))
+        else:
+            rate_unit = None
+
+    maturity = _parse_iso_date(due_date)
+    issuer_clean = (institution or "").strip()[:150] or None
+
+    return FixedIncomeContractCreate(
+        display_name=(name or "Renda Fixa").strip()[:255],
+        product_type=product_type,
+        issuer=issuer_clean,
+        indexer=indexer,
+        rate_value=rate_value,
+        rate_unit=rate_unit,
+        maturity_date=maturity,
+        liquidity_type="UNKNOWN",
+        currency="BRL",
+    )
+
+
 class OpenFinanceImportItem(BaseModel):
     external_id: str = Field(..., min_length=1, max_length=160)
     name: str = Field(..., min_length=1, max_length=200)
@@ -151,6 +225,7 @@ class OpenFinanceImportItem(BaseModel):
     due_date: Optional[str] = None
     rate: Optional[float] = None
     rate_type: Optional[str] = None
+    import_delta_only: bool = False
 
 
 class OpenFinanceImportRequest(BaseModel):
@@ -165,7 +240,7 @@ async def list_open_finance_investments(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Busca investimentos do usuário via ponte interna do SGF (Meu Pluggy)."""
+    """Busca investimentos do usuário via ponte interna do SGF (Meu Pluggy) com conciliação de saldo/qtd."""
     if not current_user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -212,21 +287,35 @@ async def list_open_finance_investments(
             "items": [],
         }
 
-    # Tickers e marcadores [OpenFinance:<id>] já presentes na carteira alvo (ou em todas ativas)
+    # Quantidades líquidas atuais e marcadores [OpenFinance:<id>] na carteira alvo
     tx_stmt = (
-        select(Transaction.ticker, Transaction.notes)
+        select(Transaction.ticker, Transaction.operation, Transaction.quantity, Transaction.notes)
         .join(Portfolio, Portfolio.id == Transaction.portfolio_id)
         .where(Portfolio.user_id == current_user.id, Portfolio.is_active.is_(True))
     )
     if portfolio_id is not None:
         tx_stmt = tx_stmt.where(Portfolio.id == portfolio_id)
     sgi_rows = (await db.execute(tx_stmt)).all()
-    sgi_tickers = {str(r[0]).strip().upper() for r in sgi_rows if r[0]}
+
+    sgi_qty_by_ticker: dict[str, float] = {}
     imported_external_ids: set[str] = set()
-    for _, note in sgi_rows:
+    for raw_ticker, raw_op, raw_qty, note in sgi_rows:
+        t_key = str(raw_ticker or "").strip().upper()
+        if t_key:
+            op_val = raw_op.value if isinstance(raw_op, OperationType) else str(raw_op).lower()
+            qty_val = float(raw_qty or 0.0)
+            if op_val == OperationType.buy.value:
+                sgi_qty_by_ticker[t_key] = sgi_qty_by_ticker.get(t_key, 0.0) + qty_val
+            elif op_val == OperationType.sell.value:
+                sgi_qty_by_ticker[t_key] = sgi_qty_by_ticker.get(t_key, 0.0) - qty_val
         if note and "[OpenFinance:" in note:
             for m in re.findall(r"\[OpenFinance:([^\]]+)\]", note):
                 imported_external_ids.add(m.strip())
+
+    # Zera quantidades negativas por segurança numérica
+    for k in list(sgi_qty_by_ticker.keys()):
+        if sgi_qty_by_ticker[k] <= 1e-6:
+            sgi_qty_by_ticker[k] = 0.0
 
     raw_items = list(payload.get("investments") or [])
     items: list[dict[str, Any]] = []
@@ -269,11 +358,33 @@ async def list_open_finance_investments(
             if asset_type == "TESOURO_DIRETO"
             else None
         )
-        in_sgi = bool(
-            (code and code in sgi_tickers)
-            or (canonical_td and canonical_td.strip().upper() in sgi_tickers)
-            or inv_id in imported_external_ids
+
+        match_key = (canonical_td or resolved_ticker).strip().upper()
+        sgi_quantity = round(
+            sgi_qty_by_ticker.get(match_key, sgi_qty_by_ticker.get(code, 0.0)),
+            6,
         )
+        pluggy_qty = float(inv.get("quantity") or 0.0)
+        has_marker = inv_id in imported_external_ids
+        in_sgi = bool(sgi_quantity > 1e-6 or has_marker)
+
+        quantity_delta = 0.0
+        if not is_active:
+            reconciliation_status = "INACTIVE"
+        elif asset_type == "RENDA_FIXA" or pluggy_qty <= 0:
+            reconciliation_status = "MATCHED" if in_sgi else "NEW"
+        elif not in_sgi:
+            reconciliation_status = "NEW"
+            quantity_delta = round(pluggy_qty, 6)
+        else:
+            quantity_delta = round(pluggy_qty - sgi_quantity, 6)
+            if quantity_delta > 0.0001:
+                reconciliation_status = "DELTA_BUY"
+            elif quantity_delta < -0.0001:
+                reconciliation_status = "DELTA_SELL"
+            else:
+                reconciliation_status = "MATCHED"
+                quantity_delta = 0.0
 
         if is_active:
             total_balance += balance
@@ -291,7 +402,10 @@ async def list_open_finance_investments(
                 "status": inv_status or ("ACTIVE" if is_active else "INACTIVE"),
                 "is_active": is_active,
                 "institution": inst_name,
-                "quantity": float(inv.get("quantity") or 0.0),
+                "quantity": pluggy_qty,
+                "sgi_quantity": sgi_quantity,
+                "quantity_delta": quantity_delta,
+                "reconciliation_status": reconciliation_status,
                 "balance": round(balance, 2),
                 "amount": round(float(inv.get("amount") or 0.0), 2),
                 "issue_date": str(issue_raw)[:10] if issue_raw else None,
@@ -321,7 +435,7 @@ async def import_open_finance_investments(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Importa posições selecionadas do Open Finance usando o writer canônico do SGI."""
+    """Importa posições novas ou aportes adicionais (delta) do Open Finance pelo writer canônico do SGI."""
     access = PortfolioAccessContext.for_user(
         user_id=current_user.id,
         portfolio_id=payload.portfolio_id,
@@ -336,20 +450,36 @@ async def import_open_finance_investments(
     except PortfolioAccessDenied as exc:
         raise HTTPException(status_code=404, detail="Carteira não encontrada.") from exc
 
-    # Deduplicação por [OpenFinance:<external_id>] já gravado na carteira autorizada
-    existing_notes_rows = (
+    # Carrega marcadores e quantidades atuais da carteira autorizada
+    existing_rows = (
         await db.execute(
-            select(Transaction.notes).where(
-                Transaction.portfolio_id == payload.portfolio_id,
-                Transaction.notes.is_not(None),
-            )
+            select(
+                Transaction.ticker,
+                Transaction.operation,
+                Transaction.quantity,
+                Transaction.notes,
+            ).where(Transaction.portfolio_id == payload.portfolio_id)
         )
-    ).scalars().all()
+    ).all()
+
     existing_markers: set[str] = set()
-    for note in existing_notes_rows:
+    existing_delta_markers: set[str] = set()
+    sgi_qty_by_ticker: dict[str, float] = {}
+    for raw_ticker, raw_op, raw_qty, note in existing_rows:
+        t_key = str(raw_ticker or "").strip().upper()
+        if t_key:
+            op_val = raw_op.value if isinstance(raw_op, OperationType) else str(raw_op).lower()
+            qty_val = float(raw_qty or 0.0)
+            if op_val == OperationType.buy.value:
+                sgi_qty_by_ticker[t_key] = sgi_qty_by_ticker.get(t_key, 0.0) + qty_val
+            elif op_val == OperationType.sell.value:
+                sgi_qty_by_ticker[t_key] = sgi_qty_by_ticker.get(t_key, 0.0) - qty_val
         if note and "[OpenFinance:" in note:
             for m in re.findall(r"\[OpenFinance:([^\]]+)\]", note):
                 existing_markers.add(m.strip())
+        if note and "[OpenFinanceDelta:" in note:
+            for m in re.findall(r"\[OpenFinanceDelta:([^\]]+)\]", note):
+                existing_delta_markers.add(m.strip())
 
     imported_count = 0
     skipped_count = 0
@@ -358,7 +488,7 @@ async def import_open_finance_investments(
 
     for item in payload.items:
         marker_id = item.external_id.strip()
-        if marker_id in existing_markers:
+        if not item.import_delta_only and marker_id in existing_markers:
             skipped_count += 1
             continue
 
@@ -372,23 +502,72 @@ async def import_open_finance_investments(
         asset_type = await _refine_asset_type_with_catalog(
             db, ticker=ticker, mapped_type=asset_type
         )
+        canonical_td = (
+            await resolve_treasury_symbol(db, ticker)
+            if asset_type == "TESOURO_DIRETO"
+            else None
+        )
+        match_key = (canonical_td or ticker).strip().upper()
 
-        used_principal = item.amount > 0
-        total_value = item.amount if used_principal else item.balance
-        if asset_type == "RENDA_FIXA":
-            quantity = 1.0
-            price = round(total_value, 2)
-        elif item.quantity > 0:
-            quantity = float(item.quantity)
-            price = round(total_value / quantity, 6) if total_value > 0 else 0.0
-        else:
-            errors.append(
-                {
-                    "name": item.name,
-                    "detail": "Quantidade ausente para ativo negociado por cota/unidade.",
-                }
+        fi_contract: FixedIncomeContractCreate | None = None
+        if item.import_delta_only:
+            current_sgi_qty = max(0.0, sgi_qty_by_ticker.get(match_key, 0.0))
+            delta_qty = round(item.quantity - current_sgi_qty, 6)
+            if delta_qty <= 0.0001 or item.quantity <= 0:
+                skipped_count += 1
+                continue
+            tx_date = DateType.today()
+            delta_key = f"{marker_id}:{tx_date.isoformat()}:{delta_qty}"
+            if delta_key in existing_delta_markers:
+                skipped_count += 1
+                continue
+            quantity = delta_qty
+            unit_basis = item.balance if item.balance > 0 else item.amount
+            price = round(unit_basis / item.quantity, 6) if unit_basis > 0 else 0.0
+            notes = (
+                f"Aporte adicional via Open Finance (+{delta_qty:g}) "
+                f"[OpenFinanceDelta:{delta_key}]"
             )
-            continue
+        else:
+            used_principal = item.amount > 0
+            total_value = item.amount if used_principal else item.balance
+            if asset_type == "RENDA_FIXA":
+                quantity = 1.0
+                price = round(total_value, 2)
+                fi_contract = _build_fixed_income_contract(
+                    name=item.name,
+                    subtype=item.subtype,
+                    institution=item.institution,
+                    rate=item.rate,
+                    rate_type=item.rate_type,
+                    due_date=item.due_date,
+                )
+            elif item.quantity > 0:
+                quantity = float(item.quantity)
+                price = round(total_value / quantity, 6) if total_value > 0 else 0.0
+            else:
+                errors.append(
+                    {
+                        "name": item.name,
+                        "detail": "Quantidade ausente para ativo negociado por cota/unidade.",
+                    }
+                )
+                continue
+
+            tx_date = (
+                _parse_iso_date(item.issue_date) if used_principal else None
+            ) or DateType.today()
+            inst_part = f" ({item.institution})" if item.institution else ""
+            rate_part = (
+                f" · {item.rate}% {item.rate_type or ''}".strip()
+                if item.rate is not None
+                else ""
+            )
+            due_part = f" · Venc. {item.due_date}" if item.due_date else ""
+            notes = (
+                f"Importado via Open Finance{inst_part}{rate_part}{due_part} "
+                f"[OpenFinance:{marker_id}]"
+            )
 
         if quantity <= 0 or price <= 0:
             errors.append(
@@ -398,20 +577,6 @@ async def import_open_finance_investments(
                 }
             )
             continue
-
-        # Evita retroagir saldo atual (já rentabilizado) para uma data histórica de emissão
-        tx_date = (_parse_iso_date(item.issue_date) if used_principal else None) or DateType.today()
-        inst_part = f" ({item.institution})" if item.institution else ""
-        rate_part = (
-            f" · {item.rate}% {item.rate_type or ''}".strip()
-            if item.rate is not None
-            else ""
-        )
-        due_part = f" · Venc. {item.due_date}" if item.due_date else ""
-        notes = (
-            f"Importado via Open Finance{inst_part}{rate_part}{due_part} "
-            f"[OpenFinance:{marker_id}]"
-        )
 
         tx_create = TransactionCreate(
             ticker=ticker,
@@ -423,6 +588,7 @@ async def import_open_finance_investments(
             date=tx_date,
             currency="BRL",
             notes=notes,
+            fixed_income_contract=fi_contract,
         )
 
         try:
@@ -432,7 +598,11 @@ async def import_open_finance_investments(
                 access=access,
                 payload=tx_create,
             )
-            existing_markers.add(marker_id)
+            if item.import_delta_only:
+                existing_delta_markers.add(cast(str, f"{marker_id}:{tx_date.isoformat()}:{quantity}"))
+            else:
+                existing_markers.add(marker_id)
+            sgi_qty_by_ticker[match_key] = sgi_qty_by_ticker.get(match_key, 0.0) + quantity
             imported_count += 1
             if earliest_date is None or tx_date < earliest_date:
                 earliest_date = tx_date

@@ -1,8 +1,9 @@
-"""Testes unitários da rota Open Finance do SGI (mapeamento, ticker e importação canônica)."""
+"""Testes unitários da rota Open Finance do SGI (mapeamento, contrato RF, delta e importação canônica)."""
 
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -12,6 +13,7 @@ from fastapi import BackgroundTasks
 from app.routers.open_finance import (
     OpenFinanceImportItem,
     OpenFinanceImportRequest,
+    _build_fixed_income_contract,
     _map_pluggy_asset_type,
     _resolve_import_ticker,
     import_open_finance_investments,
@@ -50,15 +52,49 @@ def test_resolve_import_ticker():
     )
 
 
+def test_build_fixed_income_contract():
+    cdb = _build_fixed_income_contract(
+        name="CDB Banco Inter 102% CDI",
+        subtype="CDB",
+        institution="Banco Inter",
+        rate=102.0,
+        rate_type="CDI",
+        due_date="2028-01-15",
+    )
+    assert cdb.product_type == "CDB"
+    assert cdb.indexer == "CDI"
+    assert cdb.rate_unit == "PERCENT_OF_INDEXER"
+    assert cdb.rate_value == Decimal("102.0")
+    assert cdb.maturity_date == date(2028, 1, 15)
+    assert cdb.tax_exempt is False
+
+    lci = _build_fixed_income_contract(
+        name="LCI IPCA+ 6%",
+        subtype="LCI",
+        institution="Banco Inter",
+        rate=6.0,
+        rate_type="IPCA",
+        due_date="2029-05-01",
+    )
+    assert lci.product_type == "LCI"
+    assert lci.indexer == "IPCA_PLUS"
+    assert lci.rate_unit == "ANNUAL_SPREAD_PERCENT"
+    assert lci.tax_exempt is True
+
+
 @pytest.mark.asyncio
-async def test_import_open_finance_investments_deduplicates_and_uses_canonical_writer():
-    fake_user = SimpleNamespace(id=7, email="user@example.com")
-    fake_result = MagicMock()
-    fake_result.scalars.return_value.all.return_value = [
-        "Importado via Open Finance [OpenFinance:already-imported-id]"
+async def test_import_open_finance_investments_deduplicates_builds_fi_contract_and_imports_delta():
+    fake_user = SimpleNamespace(id=7, email="user@example.com", is_active=True)
+    fake_existing_result = MagicMock()
+    fake_existing_result.all.return_value = [
+        ("VGIA11", "buy", Decimal("10"), "Importado via Open Finance [OpenFinance:already-imported-id]"),
+        ("POMO4", "buy", Decimal("20"), "Compra manual"),
     ]
+    fake_catalog_result = MagicMock()
+    fake_catalog_result.scalars.return_value.all.return_value = []
+
     fake_db = MagicMock()
-    fake_db.execute = AsyncMock(return_value=fake_result)
+    fake_db.execute = AsyncMock(side_effect=[fake_existing_result, fake_catalog_result, fake_catalog_result])
     fake_db.rollback = AsyncMock()
 
     req = OpenFinanceImportRequest(
@@ -90,13 +126,15 @@ async def test_import_open_finance_investments_deduplicates_and_uses_canonical_w
                 rate_type="CDI",
             ),
             OpenFinanceImportItem(
-                external_id="zero-item-id",
-                name="CDB ZERADO",
-                type="FIXED_INCOME",
-                subtype="CDB",
-                quantity=0,
-                balance=0.0,
-                amount=0.0,
+                external_id="pomo4-delta-id",
+                name="POMO4",
+                code="POMO4",
+                type="EQUITY",
+                subtype="STOCK",
+                quantity=30,
+                balance=93.0,
+                amount=93.0,
+                import_delta_only=True,
             ),
         ],
     )
@@ -120,17 +158,25 @@ async def test_import_open_finance_investments_deduplicates_and_uses_canonical_w
             db=fake_db,
         )
 
-    assert resp["imported_count"] == 1
+    assert resp["imported_count"] == 2
     assert resp["skipped_count"] == 1
-    assert len(resp["errors"]) == 1
-    assert mock_writer.await_count == 1
+    assert resp["errors"] == []
+    assert mock_writer.await_count == 2
 
-    call_kwargs = mock_writer.await_args.kwargs
-    assert call_kwargs["portfolio_id"] == 10
-    tx_payload = call_kwargs["payload"]
-    assert tx_payload.asset_type == "RENDA_FIXA"
-    assert tx_payload.quantity == 1.0
-    assert tx_payload.price == 1400.0
-    assert tx_payload.date == date(2026, 1, 15)
-    assert "[OpenFinance:new-cdb-id]" in (tx_payload.notes or "")
+    # 1st call: CDB with structured FixedIncomeContractCreate
+    cdb_tx = mock_writer.await_args_list[0].kwargs["payload"]
+    assert cdb_tx.asset_type == "RENDA_FIXA"
+    assert cdb_tx.quantity == 1.0
+    assert cdb_tx.price == 1400.0
+    assert cdb_tx.fixed_income_contract is not None
+    assert cdb_tx.fixed_income_contract.product_type == "CDB"
+    assert cdb_tx.fixed_income_contract.indexer == "CDI"
+    assert cdb_tx.fixed_income_contract.rate_value == Decimal("102.0")
+
+    # 2nd call: POMO4 delta (+10 shares at 93/30 = 3.10)
+    delta_tx = mock_writer.await_args_list[1].kwargs["payload"]
+    assert delta_tx.ticker == "POMO4"
+    assert delta_tx.quantity == 10.0
+    assert delta_tx.price == 3.1
+    assert "[OpenFinanceDelta:" in (delta_tx.notes or "")
     assert len(bg.tasks) == 2
