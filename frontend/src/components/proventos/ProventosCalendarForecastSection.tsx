@@ -13,6 +13,7 @@ import {
 import { CalendarDays, Info, Target, TrendingUp } from 'lucide-react'
 import { useProventosCalendarForecast } from '@/hooks/useProventos'
 import { formatBRL, formatDate } from '@/utils/format'
+import { notifySgiProventosOncePerDay } from '@/utils/browserNotifications'
 import KpiCard from '@/components/ui/KpiCard'
 
 const MONTH_ABBR = ['', 'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
@@ -63,6 +64,12 @@ export default function ProventosCalendarForecastSection({
     months_ahead: 12,
     asset_type: assetTypeFilter || undefined,
   })
+
+  useEffect(() => {
+    if (data?.upcoming_events?.length) {
+      void notifySgiProventosOncePerDay(data.upcoming_events)
+    }
+  }, [data?.upcoming_events])
 
   if (isLoading) {
     return (

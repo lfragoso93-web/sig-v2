@@ -12,7 +12,14 @@ import ProventosHistoricoTable from '@/components/proventos/ProventosHistoricoTa
 import MeusProventosTable from '@/components/proventos/MeusProventosTable'
 import ProventosCalendarForecastSection from '@/components/proventos/ProventosCalendarForecastSection'
 import EmptyState from '@/components/ui/EmptyState'
-import { CalendarDays, DollarSign, LayoutGrid } from 'lucide-react'
+import { Bell, BellOff, CalendarDays, DollarSign, LayoutGrid } from 'lucide-react'
+import {
+  disableBrowserNotifications,
+  enableBrowserNotifications,
+  getBrowserNotificationPermission,
+  isBrowserNotificationEnabled,
+  showBrowserNotification,
+} from '@/utils/browserNotifications'
 import { useAppStore } from '@/store/appStore'
 import AssetDetailDrawer from '@/components/portfolio/AssetDetailDrawer'
 
@@ -50,6 +57,12 @@ export default function ProventosPage() {
   const [page, setPage] = useState(1)
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'overview' | 'calendar'>('overview')
+  const [browserNotifEnabled, setBrowserNotifEnabled] = useState<boolean>(() =>
+    isBrowserNotificationEnabled(),
+  )
+  const [browserNotifPerm, setBrowserNotifPerm] = useState(() =>
+    getBrowserNotificationPermission(),
+  )
 
   useEffect(() => {
     setPage(1)
@@ -150,18 +163,73 @@ export default function ProventosPage() {
           </button>
         </div>
 
-        {activeTab === 'calendar' && (
-          <select
-            aria-label="Tipo de ativo"
-            value={assetTypeFilter}
-            onChange={e => setAssetTypeFilter(e.target.value)}
-            className="input text-xs proventos-select"
-          >
-            {ASSET_TYPE_OPTIONS.map(o => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {browserNotifPerm !== 'unsupported' && (
+            browserNotifEnabled ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void showBrowserNotification(
+                      'Teste de Proventos — SGI',
+                      'Seus alertas de pagamentos e datas-com de proventos estão ativos neste navegador.',
+                      'sgi-proventos-test',
+                    )
+                  }}
+                  className="btn btn-secondary text-xs"
+                  title="Enviar notificação de teste no navegador"
+                >
+                  <Bell className="w-3.5 h-3.5" style={{ color: 'var(--color-primary)' }} />
+                  Alertas ativos (Testar)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    disableBrowserNotifications()
+                    setBrowserNotifEnabled(false)
+                  }}
+                  className="btn btn-ghost text-xs"
+                  title="Desativar notificações de proventos neste navegador"
+                  aria-label="Desativar notificações no navegador"
+                >
+                  <BellOff className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={browserNotifPerm === 'denied'}
+                onClick={async () => {
+                  const perm = await enableBrowserNotifications()
+                  setBrowserNotifPerm(perm)
+                  setBrowserNotifEnabled(perm === 'granted')
+                }}
+                className="btn btn-secondary text-xs"
+                title={
+                  browserNotifPerm === 'denied'
+                    ? 'Notificações bloqueadas nas permissões do navegador'
+                    : 'Ativar alertas de proventos no navegador'
+                }
+              >
+                <Bell className="w-3.5 h-3.5" />
+                {browserNotifPerm === 'denied' ? 'Alertas bloqueados' : 'Alertas no navegador'}
+              </button>
+            )
+          )}
+
+          {activeTab === 'calendar' && (
+            <select
+              aria-label="Tipo de ativo"
+              value={assetTypeFilter}
+              onChange={e => setAssetTypeFilter(e.target.value)}
+              className="input text-xs proventos-select"
+            >
+              {ASSET_TYPE_OPTIONS.map(o => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          )}
+        </div>
       </div>
 
       {activeTab === 'calendar' ? (
