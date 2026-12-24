@@ -22,6 +22,7 @@ interface Props {
   portfolioId: number
   assetTypeFilter?: string
   onTickerClick?: (ticker: string) => void
+  browserNotifEnabled?: boolean
 }
 
 function readStoredGoal(portfolioId: number): string {
@@ -36,6 +37,7 @@ export default function ProventosCalendarForecastSection({
   portfolioId,
   assetTypeFilter,
   onTickerClick,
+  browserNotifEnabled = false,
 }: Props) {
   const [goalInput, setGoalInput] = useState<string>(() => readStoredGoal(portfolioId))
 
@@ -66,10 +68,10 @@ export default function ProventosCalendarForecastSection({
   })
 
   useEffect(() => {
-    if (data?.upcoming_events?.length) {
+    if (browserNotifEnabled && data?.upcoming_events?.length) {
       void notifySgiProventosOncePerDay(data.upcoming_events)
     }
-  }, [data?.upcoming_events])
+  }, [browserNotifEnabled, data?.upcoming_events])
 
   if (isLoading) {
     return (

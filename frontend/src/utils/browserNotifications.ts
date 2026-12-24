@@ -81,6 +81,22 @@ export async function enableBrowserNotifications(): Promise<BrowserNotifPermissi
   return perm
 }
 
+export interface ProventoNotificationEvent {
+  id: number
+  ticker: string
+  dividend_type: ProventoCalendarEvent['dividend_type']
+  ex_date: string
+  payment_date: string | null
+  net_value: number
+}
+
+function getLocalTodayIso(now: Date = new Date()): string {
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 function diffDaysFromToday(isoDate: string, todayIso: string): number | null {
   if (!isoDate || isoDate.length < 10) return null
   const [ty, tm, td] = todayIso.slice(0, 10).split('-').map(Number)
@@ -92,12 +108,12 @@ function diffDaysFromToday(isoDate: string, todayIso: string): number | null {
 }
 
 export async function notifySgiProventosOncePerDay(
-  events: ProventoCalendarEvent[],
+  events: ProventoNotificationEvent[],
   options?: { daysAhead?: number; todayIso?: string },
 ): Promise<number> {
   if (!isBrowserNotificationEnabled() || !events.length) return 0
   const daysAhead = options?.daysAhead ?? 3
-  const todayIso = options?.todayIso ?? new Date().toISOString().slice(0, 10)
+  const todayIso = options?.todayIso ?? getLocalTodayIso()
   let sent = 0
 
   for (const ev of events) {

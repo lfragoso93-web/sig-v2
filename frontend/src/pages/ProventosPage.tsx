@@ -18,6 +18,7 @@ import {
   enableBrowserNotifications,
   getBrowserNotificationPermission,
   isBrowserNotificationEnabled,
+  notifySgiProventosOncePerDay,
   showBrowserNotification,
 } from '@/utils/browserNotifications'
 import { useAppStore } from '@/store/appStore'
@@ -111,6 +112,12 @@ export default function ProventosPage() {
   const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE))
   const firstItem = totalItems === 0 ? 0 : (page - 1) * PAGE_SIZE + 1
   const lastItem = Math.min(page * PAGE_SIZE, totalItems)
+
+  useEffect(() => {
+    if (browserNotifEnabled && lista?.items?.length) {
+      void notifySgiProventosOncePerDay(lista.items)
+    }
+  }, [browserNotifEnabled, lista?.items])
 
   if (!portfolioId) {
     return (
@@ -237,6 +244,7 @@ export default function ProventosPage() {
           portfolioId={portfolioId}
           assetTypeFilter={assetTypeFilter || undefined}
           onTickerClick={setSelectedTicker}
+          browserNotifEnabled={browserNotifEnabled}
         />
       ) : (
         <>
