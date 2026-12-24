@@ -13,6 +13,7 @@ import {
 import { CalendarDays, Info, Target, TrendingUp } from 'lucide-react'
 import { useProventosCalendarForecast } from '@/hooks/useProventos'
 import { formatBRL, formatDate } from '@/utils/format'
+import { notifySgiProventosOncePerDay } from '@/utils/browserNotifications'
 import KpiCard from '@/components/ui/KpiCard'
 
 const MONTH_ABBR = ['', 'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
@@ -21,6 +22,7 @@ interface Props {
   portfolioId: number
   assetTypeFilter?: string
   onTickerClick?: (ticker: string) => void
+  browserNotifEnabled?: boolean
 }
 
 function readStoredGoal(portfolioId: number): string {
@@ -35,6 +37,7 @@ export default function ProventosCalendarForecastSection({
   portfolioId,
   assetTypeFilter,
   onTickerClick,
+  browserNotifEnabled = false,
 }: Props) {
   const [goalInput, setGoalInput] = useState<string>(() => readStoredGoal(portfolioId))
 
@@ -63,6 +66,12 @@ export default function ProventosCalendarForecastSection({
     months_ahead: 12,
     asset_type: assetTypeFilter || undefined,
   })
+
+  useEffect(() => {
+    if (browserNotifEnabled && data?.upcoming_events?.length) {
+      void notifySgiProventosOncePerDay(data.upcoming_events)
+    }
+  }, [browserNotifEnabled, data?.upcoming_events])
 
   if (isLoading) {
     return (

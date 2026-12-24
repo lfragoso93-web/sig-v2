@@ -113,7 +113,7 @@ A baseline confirmada em produção nesta revisão é a **PR #567** (Fase 2) no 
 - **Governança do Scheduler e Painel SuperAdmin (#501, #520):** Painel administrativo com monitoramento em tempo real de 12 tarefas agendadas, capacidade de disparo manual sob demanda e histórico detalhado de execuções com logs de duração e status.
 - **Purga de Entidades Sintéticas (#525, #531):** Migrações para saneamento definitivo de contas e ativos sintéticos de certificação do banco de dados de produção.
 - **Catálogo e Cotações Internacionais (`366ae927`):** Suporte nativo a Stocks e ETFs globais no bootstrap de dados e séries históricas consolidados via PTAX oficial.
-- **Tabela Oficial de Proventos (`dea616ee`):** Detalhamento de proventos com tipo de provento, data-com, data de pagamento e valor unitário líquido, com notificação matinal automática por e-mail no dia do pagamento.
+- **Tabela Oficial de Proventos (`dea616ee`) e Alertas no Navegador:** Detalhamento de proventos com tipo de provento, data-com, data de pagamento e valor unitário líquido, com notificação matinal automática por e-mail no dia do pagamento e **notificações nativas no navegador (opt-in)** em `/carteira/proventos` (disparadas 1x/dia em fuso local para pagamentos do dia ou próximos 3 dias e datas-ex hoje/amanhã quando a página de Proventos ou o Calendário está aberto).
 - **Taxonomia Canônica de Renda Fixa (#355):** Normalização fiscal automática derivada do tipo de produto, títulos com emissores integrados e liquidez diária.
 
 ### Mapeamento de Oportunidades de Melhoria
